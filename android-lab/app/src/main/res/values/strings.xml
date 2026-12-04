@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Rare Android Lab</string>
+    <string name="process_text_label">Rare Lab: odwróć / policz</string>
+    <string name="tile_label">Rare Lab</string>
+    <string name="hello_locale">Hello! This string is in English.</string>
+</resources>
