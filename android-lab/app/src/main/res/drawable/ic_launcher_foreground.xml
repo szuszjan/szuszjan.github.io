@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <!-- kolba laboratoryjna -->
+    <path android:fillColor="#FFFFFF"
+        android:pathData="M47,28 L61,28 L61,32 L59,32 L59,48 L72,74 Q75,81 68,81 L40,81 Q33,81 36,74 L49,48 L49,32 L47,32 Z" />
+    <path android:fillColor="#4CD7A3"
+        android:pathData="M44,66 L64,66 L68,74 Q70,77 66,77 L42,77 Q38,77 40,74 Z" />
+    <path android:fillColor="#FFD54F"
+        android:pathData="M54,56 m-2.5,0 a2.5,2.5 0 1,0 5,0 a2.5,2.5 0 1,0 -5,0" />
+</vector>
