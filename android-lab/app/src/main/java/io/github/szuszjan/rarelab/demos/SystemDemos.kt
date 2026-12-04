@@ -154,7 +154,7 @@ val systemDemos = listOf(
         "sysinfo", "System", "Build, partycje i właściwości systemu",
         "Build.SOC_MODEL · getFingerprintedPartitions() · MEDIA_PERFORMANCE_CLASS · getprop",
         "Model SoC, klasa wydajności multimediów, łatka bezpieczeństwa, odciski palców partycji, status Treble, A/B i verified boot.",
-        minSdk = 29,
+        minSdk = 30,
     ) { SysInfo() },
 )
 
