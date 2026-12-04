@@ -476,7 +476,7 @@ private fun ProcessInfo() {
         rows += "klasa pamięci / large" to "${am.memoryClass} MB / ${am.largeMemoryClass} MB"
         rows += "low-RAM device" to am.isLowRamDevice.toString()
         rows += "ograniczenia w tle" to s { am.isBackgroundRestricted }
-        rows += "raportowanie zabić LMK" to s { am.isLowMemoryKillReportSupported }
+        rows += "raportowanie zabić LMK" to s { ActivityManager.isLowMemoryKillReportSupported() }
         val mi = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
         rows += "RAM wolny / razem" to "${mi.availMem shr 20} / ${mi.totalMem shr 20} MB (próg ${mi.threshold shr 20})"
         rows += "## Pamięć procesu (Debug.MemoryInfo)" to ""
@@ -661,7 +661,6 @@ private fun SysInfo() {
         rows += "## System" to ""
         rows += "wersja / API" to "${Build.VERSION.RELEASE_OR_CODENAME} / ${Build.VERSION.SDK_INT}"
         rows += "łatka bezpieczeństwa" to Build.VERSION.SECURITY_PATCH
-        rows += "pierwsze API urządzenia" to s { Build.VERSION.DEVICE_INITIAL_SDK_INT }
         rows += "klasa wydajności multimediów" to s { Build.VERSION.MEDIA_PERFORMANCE_CLASS }
         rows += "incremental" to Build.VERSION.INCREMENTAL
         rows += "typ / tagi" to "${Build.TYPE} / ${Build.TAGS}"

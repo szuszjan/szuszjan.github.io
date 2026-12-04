@@ -94,9 +94,9 @@ val uiDemos = listOf(
         minSdk = 28,
     ) { TextClassifierDemo() },
     Demo(
-        "icu", "Grafika, tekst i wejście", "ICU: słownie, listy, jednostki, liczba mnoga",
-        "android.icu.text.RuleBasedNumberFormat · ListFormatter · MeasureFormat · PluralRules · Transliterator",
-        "Biblioteka ICU jest wbudowana w Androida. Liczby słownie w dowolnym języku, poprawne listy, jednostki, reguły liczby mnogiej i transliteracja pism.",
+        "icu", "Grafika, tekst i wejście", "ICU: liczby, listy, jednostki, liczba mnoga",
+        "android.icu.text.CompactDecimalFormat · NumberFormat · ListFormatter · MeasureFormat · PluralRules · Transliterator",
+        "Biblioteka ICU jest wbudowana w Androida. Liczby w skrócie i w obcych systemach cyfr, poprawne listy, jednostki, reguły liczby mnogiej i transliteracja pism.",
         minSdk = 24,
     ) { IcuDemo() },
     Demo(
@@ -205,8 +205,24 @@ private fun IcuDemo() {
         KV(
             listOf(
                 "## Liczby i listy ($tag)" to "",
-                "słownie" to s { android.icu.text.RuleBasedNumberFormat(loc, android.icu.text.RuleBasedNumberFormat.SPELLOUT).format(number.toLongOrNull() ?: 0L) },
-                "porządkowo" to s { android.icu.text.RuleBasedNumberFormat(loc, android.icu.text.RuleBasedNumberFormat.ORDINAL).format(number.toLongOrNull() ?: 0L) },
+                "skrót (1,2 mln)" to s {
+                    android.icu.text.CompactDecimalFormat.getInstance(loc, android.icu.text.CompactDecimalFormat.CompactStyle.SHORT).format(number.toLongOrNull() ?: 0L)
+                },
+                "pełny skrót" to s {
+                    android.icu.text.CompactDecimalFormat.getInstance(loc, android.icu.text.CompactDecimalFormat.CompactStyle.LONG).format(number.toLongOrNull() ?: 0L)
+                },
+                "waluta (EUR)" to s {
+                    android.icu.text.NumberFormat.getCurrencyInstance(loc).apply { currency = android.icu.util.Currency.getInstance("EUR") }.format(number.toLongOrNull() ?: 0L)
+                },
+                "cyfry arabskie (arab)" to s {
+                    android.icu.text.NumberFormat.getInstance(android.icu.util.ULocale("$tag@numbers=arab")).format(number.toLongOrNull() ?: 0L)
+                },
+                "cyfry dewanagari (deva)" to s {
+                    android.icu.text.NumberFormat.getInstance(android.icu.util.ULocale("$tag@numbers=deva")).format(number.toLongOrNull() ?: 0L)
+                },
+                "cyfry chińskie (hanidec)" to s {
+                    android.icu.text.NumberFormat.getInstance(android.icu.util.ULocale("$tag@numbers=hanidec")).format(number.toLongOrNull() ?: 0L)
+                },
                 "lista" to s { android.icu.text.ListFormatter.getInstance(loc).format(listOf("jabłka", "gruszki", "śliwki")) },
                 "## Jednostki" to "",
                 "5,5 km" to s {

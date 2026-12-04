@@ -572,7 +572,7 @@ private fun InputDevices() {
             InputDevice.SOURCE_TRACKBALL to "trackball", InputDevice.SOURCE_JOYSTICK to "joystick",
             InputDevice.SOURCE_GAMEPAD to "gamepad", InputDevice.SOURCE_DPAD to "dpad", InputDevice.SOURCE_SENSOR to "sensor",
         )
-        InputDevice.getDeviceIds().mapNotNull { InputDevice.getDevice(it) }.forEach { d ->
+        InputDevice.getDeviceIds().toList().mapNotNull { InputDevice.getDevice(it) }.forEach { d ->
             rows += "## ${d.name}  (#${d.id})" to ""
             rows += "źródła" to srcs.filter { d.supportsSource(it.first) }.joinToString { it.second }
             rows += "vendor:product" to "%04x:%04x".format(d.vendorId, d.productId)
