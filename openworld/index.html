@@ -1,0 +1,808 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+<title>Open World — Cesium</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.85em%22 font-size=%2290%22>🌍</text></svg>">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/cesium@1.148.1/Build/Cesium/Widgets/widgets.css">
+<style>
+  :root { --bg:#0e0e11; --panel:rgba(18,18,22,.78); --border:#2c2c34; --text:#ececf1; --dim:#9a9aa6; --accent:#4fd1a5; }
+  * { box-sizing:border-box; }
+  html,body { margin:0; height:100%; overflow:hidden; background:#000; color:var(--text);
+    font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; user-select:none; -webkit-user-select:none; touch-action:none; }
+  #cesium { position:fixed; inset:0; }
+  .cesium-viewer-bottom { left:50%; transform:translateX(-50%); right:auto; bottom:2px; font-size:10px; }
+  .panel { position:fixed; background:var(--panel); border:1px solid var(--border); border-radius:12px;
+    backdrop-filter:blur(8px); -webkit-backdrop-filter:blur(8px); padding:10px 14px; font-size:13px; z-index:5; }
+  #info { top:12px; left:12px; line-height:1.5; font-variant-numeric:tabular-nums; min-width:210px; }
+  #info b { color:var(--accent); }
+  #info .dim { color:var(--dim); font-size:12px; }
+  #speed { bottom:18px; left:12px; text-align:center; min-width:130px; }
+  #speed .v { font-size:38px; font-weight:700; line-height:1; font-variant-numeric:tabular-nums; }
+  #speed .u { font-size:12px; color:var(--dim); }
+  #modes { display:flex; gap:6px; margin-top:8px; }
+  #modes button { flex:1; }
+  button, select, input { font:inherit; color:var(--text); background:#1d1d23; border:1px solid var(--border);
+    border-radius:8px; padding:6px 10px; }
+  button { cursor:pointer; } button:hover { border-color:var(--accent); }
+  button.on { background:var(--accent); color:#0b0b0d; border-color:var(--accent); font-weight:700; }
+  #tools { top:12px; right:12px; width:260px; display:grid; gap:8px; }
+  #tools label { display:flex; align-items:center; gap:8px; color:var(--dim); font-size:12px; }
+  #tools select, #tools input[type=text] { width:100%; }
+  #tools .row { display:flex; gap:6px; }
+  #help { bottom:18px; right:12px; color:var(--dim); font-size:12px; line-height:1.6; }
+  #help kbd { background:#26262e; border:1px solid var(--border); border-radius:4px; padding:0 5px; color:var(--text); font-size:11px; }
+  #toast { position:fixed; left:50%; top:16px; transform:translateX(-50%); z-index:20; background:#3a1e1e; border:1px solid #7a3030;
+    padding:8px 14px; border-radius:10px; font-size:13px; display:none; max-width:80vw; }
+  #compass { position:fixed; top:12px; left:50%; transform:translateX(-50%); z-index:5; padding:4px 14px; font-weight:700; }
+  /* start overlay */
+  #start { position:fixed; inset:0; z-index:30; display:flex; align-items:center; justify-content:center;
+    background:radial-gradient(circle at 50% 30%, #1b2a2a, #0b0b0d 70%); }
+  #start .card { width:min(520px,92vw); background:#141418; border:1px solid var(--border); border-radius:18px; padding:26px; }
+  #start h1 { margin:0 0 6px; font-size:26px; } #start p { color:var(--dim); font-size:14px; line-height:1.5; margin:8px 0; }
+  #start input { width:100%; margin:8px 0; font-family:ui-monospace,monospace; font-size:12px; }
+  #start .row { display:flex; gap:8px; margin-top:6px; } #start .row button { flex:1; padding:10px; }
+  #start a { color:var(--accent); }
+  #loading { position:fixed; inset:0; z-index:25; display:none; align-items:center; justify-content:center; background:rgba(0,0,0,.6); font-size:16px; }
+  /* touch */
+  #touch { display:none; }
+  body.touch #touch { display:block; }
+  body.touch #help { display:none; }
+  #stick { position:fixed; left:24px; bottom:130px; width:130px; height:130px; border-radius:50%; background:rgba(255,255,255,.08);
+    border:1px solid rgba(255,255,255,.25); z-index:6; }
+  #nub { position:absolute; left:45px; top:45px; width:40px; height:40px; border-radius:50%; background:rgba(255,255,255,.4); }
+  #tbtns { position:fixed; right:16px; bottom:150px; z-index:6; display:grid; gap:10px; }
+  #tbtns button { width:64px; height:64px; border-radius:50%; background:rgba(255,255,255,.12); font-size:12px; }
+  @media (max-width:760px) { #tools { width:200px; font-size:12px; } #info { min-width:0; } #compass { display:none; } }
+</style>
+</head>
+<body>
+<div id="cesium"></div>
+<div id="toast"></div>
+<div id="loading">Ładowanie terenu…</div>
+
+<div id="start">
+  <div class="card">
+    <h1>🌍 Open World</h1>
+    <p>Cały glob z Cesium ion w przeglądarce. Spaceruj, jedź hulajnogą elektryczną albo samochodem — gdziekolwiek na Ziemi.</p>
+    <p>Wklej swój <b>Cesium ion access token</b> (<a href="https://ion.cesium.com/tokens" target="_blank" rel="noopener">ion.cesium.com/tokens</a>). Token zostaje tylko w localStorage Twojej przeglądarki. Zalecane: w ustawieniach tokena ogranicz <i>Allowed URLs</i> do domeny, na której hostujesz grę. Do budynków 3D dodaj do konta asset „Cesium OSM Buildings".</p>
+    <input id="token" type="password" placeholder="eyJhbGciOi…" autocomplete="off" spellcheck="false">
+    <div class="row">
+      <button id="go" class="on">Start (z tokenem)</button>
+      <button id="gofree">Start bez tokena (płaski demo-teren)</button>
+    </div>
+    <p style="font-size:12px">Sterowanie: <b>WASD / strzałki</b>, <b>Shift</b> – bieg/nitro, <b>Spacja</b> – skok/ręczny, <b>1 2 3</b> – pieszy/hulajnoga/auto, mysz – kamera.</p>
+  </div>
+</div>
+
+<div class="panel" id="compass">N</div>
+<div class="panel" id="info">
+  <div><b id="mname">Auto</b> · <span id="loc" class="dim"></span></div>
+  <div class="dim">lat <span id="lat"></span> · lon <span id="lon"></span></div>
+  <div class="dim">wys. <span id="alt"></span> m · czas <span id="clk"></span></div>
+  <div class="dim" id="trafficInfo">ruch: –</div>
+</div>
+
+<div class="panel" id="speed">
+  <div class="v" id="kmh">0</div><div class="u">km/h</div>
+  <div id="modes">
+    <button data-m="walk" title="1">🚶</button>
+    <button data-m="scooter" title="2">🛴</button>
+    <button data-m="car" title="3" class="on">🚗</button>
+  </div>
+</div>
+
+<div class="panel" id="tools">
+  <select id="place"></select>
+  <div class="row"><input type="text" id="coord" placeholder="lat, lon  np. 52.23, 21.01"><button id="goto">Idź</button></div>
+  <label>Czas dnia <input type="range" id="hour" min="0" max="24" step="0.1" value="14" style="flex:1"> <span id="hourv" style="width:38px"></span></label>
+  <label><input type="checkbox" id="flow"> czas płynie (1 min = 2 h)</label>
+  <label><input type="checkbox" id="bld" checked> budynki 3D (OSM)</label>
+  <label><input type="checkbox" id="traffic" checked> ruch uliczny (OSM)</label>
+  <label>Mapa
+    <select id="imagery" style="flex:1"><option value="sat">Satelita</option><option value="osm">Ulice (OSM)</option></select>
+  </label>
+  <label><input type="checkbox" id="snd" checked> dźwięk</label>
+</div>
+
+<div class="panel" id="help">
+  <kbd>W A S D</kbd> jazda · <kbd>Shift</kbd> bieg / nitro<br>
+  <kbd>Spacja</kbd> skok / hamulec ręczny · <kbd>R</kbd> reset<br>
+  <kbd>1</kbd> pieszy <kbd>2</kbd> hulajnoga <kbd>3</kbd> auto <kbd>E</kbd> zmień<br>
+  mysz: obrót kamery · kółko: zoom
+</div>
+
+<div id="touch">
+  <div id="stick"><div id="nub"></div></div>
+  <div id="tbtns">
+    <button id="tmode">tryb</button>
+    <button id="tboost">nitro</button>
+    <button id="tjump">skok</button>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/cesium@1.148.1/Build/Cesium/Cesium.js"></script>
+<script>
+'use strict';
+/* =====================================================================
+   Helpers
+   ===================================================================== */
+const $ = id => document.getElementById(id);
+const TAU = Math.PI * 2, D2R = Math.PI / 180;
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const angDiff = (a, b) => ((b - a + Math.PI) % TAU + TAU) % TAU - Math.PI;
+function toast(msg, ms = 6000) {
+  const t = $('toast'); t.textContent = msg; t.style.display = 'block';
+  clearTimeout(toast._t); toast._t = setTimeout(() => t.style.display = 'none', ms);
+}
+
+/* =====================================================================
+   Procedural GLB builder — boxes only, every part is a node so we can
+   animate wheels / legs by node matrix. glTF convention: Y up, front = +Z.
+   ===================================================================== */
+function buildGLB(parts) {
+  const FACES = [ // normal, u, v with u×v = n
+    [[1,0,0],[0,1,0],[0,0,1]], [[-1,0,0],[0,0,1],[0,1,0]],
+    [[0,1,0],[0,0,1],[1,0,0]], [[0,-1,0],[1,0,0],[0,0,1]],
+    [[0,0,1],[1,0,0],[0,1,0]], [[0,0,-1],[0,1,0],[1,0,0]] ];
+  const mats = [], matIdx = {};
+  const bufs = [], bufferViews = [], accessors = [], meshes = [], nodes = [{ children: [] }];
+  let offset = 0;
+  const push = (arr) => { const u8 = new Uint8Array(arr.buffer); bufs.push(u8); const v = { buffer: 0, byteOffset: offset, byteLength: u8.length }; offset += u8.length; bufferViews.push(v); return bufferViews.length - 1; };
+  parts.forEach((p, i) => {
+    const piv = p.pivot || [0, 0, 0];
+    const pos = [], nrm = [], idx = [];
+    FACES.forEach(([n, u, v], f) => {
+      const corners = [[-1,-1],[1,-1],[1,1],[-1,1]];
+      corners.forEach(([a, b]) => {
+        const q = [0,1,2].map(k => p.c[k] - piv[k] + 0.5 * p.s[k] * (n[k] + a * u[k] + b * v[k]));
+        pos.push(...q); nrm.push(...n);
+      });
+      const o = f * 4; idx.push(o, o+1, o+2, o, o+2, o+3);
+    });
+    const P = new Float32Array(pos), N = new Float32Array(nrm), I = new Uint16Array(idx);
+    const mn = [Infinity,Infinity,Infinity], mx = [-Infinity,-Infinity,-Infinity];
+    for (let k = 0; k < P.length; k++) { mn[k%3] = Math.min(mn[k%3], P[k]); mx[k%3] = Math.max(mx[k%3], P[k]); }
+    const key = p.col.join(',') + (p.em ? 'e' : '');
+    if (!(key in matIdx)) {
+      matIdx[key] = mats.length;
+      const m = { pbrMetallicRoughness: { baseColorFactor: [...p.col, 1], metallicFactor: 0.15, roughnessFactor: 0.55 }, doubleSided: true };
+      if (p.em) m.emissiveFactor = p.col.slice();
+      mats.push(m);
+    }
+    const bvP = push(P), bvN = push(N), bvI = push(I);
+    const a0 = accessors.length;
+    accessors.push({ bufferView: bvP, componentType: 5126, count: P.length/3, type: 'VEC3', min: mn, max: mx });
+    accessors.push({ bufferView: bvN, componentType: 5126, count: N.length/3, type: 'VEC3' });
+    accessors.push({ bufferView: bvI, componentType: 5123, count: I.length, type: 'SCALAR' });
+    meshes.push({ primitives: [{ attributes: { POSITION: a0, NORMAL: a0 + 1 }, indices: a0 + 2, material: matIdx[key] }] });
+    nodes.push({ name: p.n || ('p' + i), mesh: i, translation: piv });
+    nodes[0].children.push(i + 1);
+  });
+  const total = offset;
+  const json = JSON.stringify({ asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [0] }], nodes, meshes, materials: mats,
+    accessors, bufferViews, buffers: [{ byteLength: total }] });
+  const jb = new TextEncoder().encode(json);
+  const jPad = (4 - jb.length % 4) % 4;
+  const jLen = jb.length + jPad;
+  const out = new Uint8Array(12 + 8 + jLen + 8 + total);
+  const dv = new DataView(out.buffer);
+  dv.setUint32(0, 0x46546C67, true); dv.setUint32(4, 2, true); dv.setUint32(8, out.length, true);
+  dv.setUint32(12, jLen, true); dv.setUint32(16, 0x4E4F534A, true);
+  out.set(jb, 20); for (let i = 0; i < jPad; i++) out[20 + jb.length + i] = 0x20;
+  const bo = 20 + jLen;
+  dv.setUint32(bo, total, true); dv.setUint32(bo + 4, 0x004E4942, true);
+  let o = bo + 8; bufs.forEach(b => { out.set(b, o); o += b.length; });
+  return URL.createObjectURL(new Blob([out], { type: 'model/gltf-binary' }));
+}
+const rgb = h => [(h >> 16 & 255) / 255, (h >> 8 & 255) / 255, (h & 255) / 255];
+
+function carParts(body) {
+  const B = rgb(body), K = rgb(0x151518), G = rgb(0x1c2a3a);
+  const parts = [
+    { n: 'body', c: [0, .55, 0], s: [1.8, .5, 4.3], col: B },
+    { n: 'hood', c: [0, .86, 1.25], s: [1.7, .12, 1.5], col: B },
+    { n: 'cabin', c: [0, 1.1, -.25], s: [1.55, .55, 2.2], col: G },
+    { n: 'roof', c: [0, 1.4, -.25], s: [1.5, .07, 1.9], col: B },
+    { n: 'bumperF', c: [0, .38, 2.15], s: [1.8, .22, .15], col: K },
+    { n: 'bumperR', c: [0, .38, -2.15], s: [1.8, .22, .15], col: K },
+    { n: 'lightL', c: [.6, .68, 2.16], s: [.4, .14, .05], col: rgb(0xfff3b0), em: true },
+    { n: 'lightR', c: [-.6, .68, 2.16], s: [.4, .14, .05], col: rgb(0xfff3b0), em: true },
+    { n: 'tailL', c: [.6, .7, -2.16], s: [.4, .14, .05], col: rgb(0xff2020), em: true },
+    { n: 'tailR', c: [-.6, .7, -2.16], s: [.4, .14, .05], col: rgb(0xff2020), em: true },
+  ];
+  [['wFL', .93, 1.4], ['wFR', -.93, 1.4], ['wRL', .93, -1.35], ['wRR', -.93, -1.35]].forEach(([n, x, z]) =>
+    parts.push({ n, c: [x, .34, z], s: [.26, .68, .68], col: K, pivot: [x, .34, z] }));
+  return parts;
+}
+const SCOOTER_PARTS = (() => {
+  const D = rgb(0x2a2d33), W = rgb(0x111114), SK = rgb(0xf0c8a0), SH = rgb(0x2f6fd6), PN = rgb(0x23232b), AC = rgb(0x4fd1a5);
+  return [
+    { n: 'deck', c: [0, .22, -.02], s: [.22, .07, 1.0], col: D },
+    { n: 'stripe', c: [0, .26, -.02], s: [.1, .01, .9], col: AC, em: true },
+    { n: 'fender', c: [0, .4, -.55], s: [.1, .05, .5], col: D },
+    { n: 'stem', c: [0, .72, .55], s: [.05, 1.0, .05], col: D },
+    { n: 'bar', c: [0, 1.2, .55], s: [.56, .04, .04], col: D },
+    { n: 'lamp', c: [0, 1.1, .6], s: [.12, .08, .04], col: rgb(0xfff3b0), em: true },
+    { n: 'wF', c: [0, .17, .62], s: [.08, .34, .34], col: W, pivot: [0, .17, .62] },
+    { n: 'wR', c: [0, .17, -.6], s: [.08, .34, .34], col: W, pivot: [0, .17, -.6] },
+    { n: 'legs', c: [0, .65, -.1], s: [.3, .82, .2], col: PN },
+    { n: 'torso', c: [0, 1.35, -.02], s: [.42, .62, .24], col: SH },
+    { n: 'armL', c: [.24, 1.28, .26], s: [.1, .1, .6], col: SH },
+    { n: 'armR', c: [-.24, 1.28, .26], s: [.1, .1, .6], col: SH },
+    { n: 'head', c: [0, 1.83, 0], s: [.22, .25, .22], col: SK },
+    { n: 'hair', c: [0, 1.97, -.01], s: [.24, .06, .24], col: rgb(0x2b1d12) },
+  ];
+})();
+const PED_PARTS = (() => {
+  const SK = rgb(0xf0c8a0), SH = rgb(0xe0572b), PN = rgb(0x23232b), SO = rgb(0x111114);
+  return [
+    { n: 'legL', c: [.1, .45, 0], s: [.16, .9, .18], col: PN, pivot: [.1, .9, 0] },
+    { n: 'legR', c: [-.1, .45, 0], s: [.16, .9, .18], col: PN, pivot: [-.1, .9, 0] },
+    { n: 'torso', c: [0, 1.22, 0], s: [.44, .62, .24], col: SH },
+    { n: 'armL', c: [.3, 1.2, 0], s: [.11, .6, .13], col: SH, pivot: [.3, 1.5, 0] },
+    { n: 'armR', c: [-.3, 1.2, 0], s: [.11, .6, .13], col: SH, pivot: [-.3, 1.5, 0] },
+    { n: 'head', c: [0, 1.7, 0], s: [.23, .26, .23], col: SK },
+    { n: 'hair', c: [0, 1.85, -.01], s: [.25, .07, .25], col: rgb(0x2b1d12) },
+    { n: 'nose', c: [0, 1.7, .13], s: [.05, .05, .04], col: SK },
+    { n: 'bag', c: [0, 1.25, -.2], s: [.32, .42, .16], col: rgb(0x333340) },
+  ];
+})();
+
+/* =====================================================================
+   Game state
+   ===================================================================== */
+const PLACES = [
+  ['Warszawa — Pałac Kultury', 52.2318, 21.0060],
+  ['Kraków — Rynek', 50.0617, 19.9373],
+  ['Nowy Jork — Times Square', 40.7580, -73.9855],
+  ['Paryż — Wieża Eiffla', 48.8584, 2.2945],
+  ['Tokio — Shibuya', 35.6595, 139.7005],
+  ['Londyn — Westminster', 51.5007, -0.1246],
+  ['Dubaj — Burj Khalifa', 25.1972, 55.2744],
+  ['San Francisco — Golden Gate', 37.8199, -122.4783],
+  ['Rzym — Koloseum', 41.8902, 12.4922],
+  ['Alpy — Zermatt', 46.0207, 7.7491],
+  ['Grand Canyon', 36.1069, -112.1129],
+  ['Rio de Janeiro — Copacabana', -22.9711, -43.1822],
+];
+const MODES = {
+  walk:    { label: 'Pieszy',    cam: [5.0, -.32], hum: 0 },
+  scooter: { label: 'Hulajnoga', cam: [7.0, -.28], hum: 1 },
+  car:     { label: 'Auto',      cam: [11.0, -.24], hum: 2 },
+};
+const P = { lat: 0, lon: 0, h: 0, vz: 0, ve: 0, vn: 0, heading: 0, vf: 0, groundRaw: 0, groundS: 0,
+  pitch: 0, roll: 0, mode: 'car', phase: 0, wheel: 0, steer: 0, lean: 0, modelHeading: 0 };
+const cam = { heading: 0, pitch: -.24, zoom: 1, lastDrag: -99, dragging: false };
+let viewer, scene, globe, started = false, hasTerrain = false, hasIon = false;
+let models = {}, nodes = {}, lastT = 0, layers = {}, osmTileset = null;
+let snd = null;
+
+/* =====================================================================
+   Input
+   ===================================================================== */
+const keys = {};
+const touch = { thr: 0, str: 0, boost: false, jump: false };
+addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT' && e.target.type === 'text') return;
+  keys[e.code] = true;
+  if (!started) return;
+  if (e.code === 'Digit1') setMode('walk');
+  if (e.code === 'Digit2') setMode('scooter');
+  if (e.code === 'Digit3') setMode('car');
+  if (e.code === 'KeyE') cycleMode();
+  if (e.code === 'KeyR') respawn();
+  if (e.code === 'Space') e.preventDefault();
+  if (e.code.startsWith('Arrow')) e.preventDefault();
+});
+addEventListener('keyup', e => { keys[e.code] = false; });
+addEventListener('blur', () => { for (const k in keys) keys[k] = false; });
+function getInput() {
+  const up = keys.KeyW || keys.ArrowUp, dn = keys.KeyS || keys.ArrowDown;
+  const rt = keys.KeyD || keys.ArrowRight, lf = keys.KeyA || keys.ArrowLeft;
+  return {
+    thr: clamp((up ? 1 : 0) - (dn ? 1 : 0) + touch.thr, -1, 1),
+    str: clamp((rt ? 1 : 0) - (lf ? 1 : 0) + touch.str, -1, 1),
+    boost: !!(keys.ShiftLeft || keys.ShiftRight) || touch.boost,
+    jump: !!keys.Space || touch.jump,
+  };
+}
+// camera drag (mouse / touch on canvas)
+function setupCameraInput() {
+  const el = viewer.canvas; let last = null;
+  el.addEventListener('pointerdown', e => { last = [e.clientX, e.clientY]; cam.dragging = true; el.setPointerCapture(e.pointerId); });
+  el.addEventListener('pointermove', e => {
+    if (!last) return;
+    cam.heading += (e.clientX - last[0]) * 0.006;
+    cam.pitch = clamp(cam.pitch - (e.clientY - last[1]) * 0.005, -1.4, 0.35);
+    last = [e.clientX, e.clientY]; cam.lastDrag = performance.now() / 1000;
+  });
+  const up = () => { last = null; cam.dragging = false; };
+  el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
+  el.addEventListener('wheel', e => { e.preventDefault(); cam.zoom = clamp(cam.zoom * (1 + Math.sign(e.deltaY) * .1), .35, 6); }, { passive: false });
+}
+// touch UI
+function setupTouch() {
+  if (!('ontouchstart' in window) && !navigator.maxTouchPoints) return;
+  document.body.classList.add('touch');
+  const stick = $('stick'), nub = $('nub'); let id = null;
+  const move = e => {
+    const r = stick.getBoundingClientRect();
+    let dx = (e.clientX - (r.left + r.width / 2)) / (r.width / 2), dy = (e.clientY - (r.top + r.height / 2)) / (r.height / 2);
+    const l = Math.hypot(dx, dy); if (l > 1) { dx /= l; dy /= l; }
+    nub.style.left = (45 + dx * 45) + 'px'; nub.style.top = (45 + dy * 45) + 'px';
+    touch.str = dx; touch.thr = -dy;
+  };
+  stick.addEventListener('pointerdown', e => { id = e.pointerId; stick.setPointerCapture(id); move(e); });
+  stick.addEventListener('pointermove', e => { if (e.pointerId === id) move(e); });
+  const end = () => { id = null; nub.style.left = nub.style.top = '45px'; touch.str = touch.thr = 0; };
+  stick.addEventListener('pointerup', end); stick.addEventListener('pointercancel', end);
+  const hold = (btn, key) => { btn.addEventListener('pointerdown', () => touch[key] = true); ['pointerup','pointercancel','pointerleave'].forEach(ev => btn.addEventListener(ev, () => touch[key] = false)); };
+  hold($('tboost'), 'boost'); hold($('tjump'), 'jump');
+  $('tmode').addEventListener('click', cycleMode);
+}
+
+/* =====================================================================
+   Modes
+   ===================================================================== */
+function setMode(m) {
+  if (m === P.mode) return;
+  const prev = P.mode; P.mode = m;
+  if (m === 'walk') { P.vf = 0; P.ve = P.vn = 0; }
+  if (prev === 'walk') { cam.heading = P.heading; }
+  document.querySelectorAll('#modes button').forEach(b => b.classList.toggle('on', b.dataset.m === m));
+  $('mname').textContent = MODES[m].label;
+  cam.pitch = MODES[m].cam[1];
+  for (const k in models) if (models[k]) models[k].show = (k === m);
+}
+function cycleMode() { const o = ['walk', 'scooter', 'car']; setMode(o[(o.indexOf(P.mode) + 1) % 3]); }
+document.querySelectorAll('#modes button').forEach(b => b.addEventListener('click', () => setMode(b.dataset.m)));
+
+/* =====================================================================
+   World helpers
+   ===================================================================== */
+const _c = new Cesium.Cartographic();
+function groundAt(lat, lon) {
+  _c.longitude = lon; _c.latitude = lat; _c.height = 0;
+  return globe.getHeight(_c); // undefined while the tile is not loaded
+}
+function metersToRad(dE, dN, lat, h) {
+  const R = 6378137 + h;
+  return [dE / (R * Math.cos(lat)), dN / R];
+}
+function modelMatrix(lat, lon, h, heading, pitch, roll, out) {
+  const pos = Cesium.Cartesian3.fromRadians(lon, lat, h);
+  const enu = Cesium.Transforms.eastNorthUpToFixedFrame(pos);
+  const rz = Cesium.Matrix3.fromRotationZ(Math.PI / 2 - heading);
+  const ry = Cesium.Matrix3.fromRotationY(-pitch);
+  const rx = Cesium.Matrix3.fromRotationX(roll);
+  const r = Cesium.Matrix3.multiply(rz, Cesium.Matrix3.multiply(ry, rx, new Cesium.Matrix3()), new Cesium.Matrix3());
+  return Cesium.Matrix4.multiply(enu, Cesium.Matrix4.fromRotationTranslation(r), out || new Cesium.Matrix4());
+}
+function nodeMat(pivot, ry, rx) {
+  const r = Cesium.Matrix3.multiply(Cesium.Matrix3.fromRotationY(ry), Cesium.Matrix3.fromRotationX(rx), new Cesium.Matrix3());
+  return Cesium.Matrix4.fromRotationTranslation(r, new Cesium.Cartesian3(pivot[0], pivot[1], pivot[2]));
+}
+const PIV = { // pivots must mirror the part definitions
+  wFL: [.93, .34, 1.4], wFR: [-.93, .34, 1.4], wRL: [.93, .34, -1.35], wRR: [-.93, .34, -1.35],
+  wF: [0, .17, .62], wR: [0, .17, -.6],
+  legL: [.1, .9, 0], legR: [-.1, .9, 0], armL: [.3, 1.5, 0], armR: [-.3, 1.5, 0],
+};
+function setNode(model, name, ry, rx) {
+  const n = model.getNode(name); if (n) n.matrix = nodeMat(PIV[name], ry, rx);
+}
+
+/* =====================================================================
+   Player update
+   ===================================================================== */
+function updatePlayer(dt, t) {
+  const inp = getInput();
+  const m = P.mode;
+  let vf = 0;
+  const hdg = P.heading, fx = Math.sin(hdg), fy = Math.cos(hdg), rx = Math.cos(hdg), ry = -Math.sin(hdg);
+
+  // sample terrain around the player (for slope and tilt)
+  const L = m === 'car' ? 2.0 : m === 'scooter' ? 0.7 : 0.4;
+  const samp = (de, dn) => {
+    const [dl, da] = metersToRad(de, dn, P.lat, P.h);
+    const g = groundAt(P.lat + da, P.lon + dl); return g === undefined ? P.groundRaw : g;
+  };
+  const gC = samp(0, 0); P.groundRaw = gC;
+  const gF = samp(fx * L, fy * L), gB = samp(-fx * L, -fy * L);
+  const gL = samp(-rx * L * .6, -ry * L * .6), gR = samp(rx * L * .6, ry * L * .6);
+  const slope = (gF - gB) / (2 * L); // rise per meter along heading
+
+  const grounded = P.vz <= 0 && (P.h - P.groundS) < (0.25 + 0.04 * Math.abs(P.vf));
+
+  if (m === 'walk') {
+    // camera-relative movement
+    const ch = cam.heading, f = inp.thr, s = inp.str;
+    let dE = Math.sin(ch) * f + Math.cos(ch) * s, dN = Math.cos(ch) * f - Math.sin(ch) * s;
+    const mag = Math.hypot(dE, dN);
+    const target = inp.boost ? 8.5 : 3.2;
+    let tE = 0, tN = 0;
+    if (mag > 0.01) { tE = dE / Math.max(1, mag) * target; tN = dN / Math.max(1, mag) * target; }
+    const k = Math.min(1, dt * (grounded ? 10 : 1.5));
+    P.ve += (tE - P.ve) * k; P.vn += (tN - P.vn) * k;
+    // slope penalty & cliff blocking
+    const sp = Math.hypot(P.ve, P.vn);
+    if (sp > 0.1) {
+      const mdx = P.ve / sp, mdy = P.vn / sp;
+      const sl = (samp(mdx * .5, mdy * .5) - gC) / .5;
+      if (sl > 1.4 && grounded) { P.ve *= 0.2; P.vn *= 0.2; }
+      else if (sl > 0) { const f2 = 1 - clamp(sl * .5, 0, .6); P.ve *= 1 - (1 - f2) * dt * 4; P.vn *= 1 - (1 - f2) * dt * 4; }
+      P.heading += angDiff(P.heading, Math.atan2(P.ve, P.vn)) * Math.min(1, dt * 12);
+    }
+    P.vf = Math.hypot(P.ve, P.vn);
+    vf = P.vf;
+    if (inp.jump && grounded) { P.vz = 5.2; P.h += 0.05; }
+    P.phase += dt * (3 + P.vf * 1.4);
+  } else {
+    const car = m === 'car';
+    const maxF = car ? (inp.boost ? 58 : 38) : (inp.boost ? 11 : 7.5);
+    const maxR = car ? 11 : 1.5;
+    // 1. steering from last frame's forward speed
+    const vfPrev = P.vn * fy + P.ve * fx;
+    let delta;
+    if (car) delta = inp.str * 0.52 / (1 + Math.abs(vfPrev) / 16);
+    else delta = inp.str * 0.62 / (1 + Math.abs(vfPrev) / 5);
+    const wb = car ? 2.7 : 1.1;
+    let yawRate = vfPrev * Math.tan(delta) / wb;
+    if (!car && Math.abs(vfPrev) < 0.5) yawRate = inp.str * 1.2 * Math.abs(inp.thr);
+    if (grounded) P.heading += yawRate * dt;
+    P.steer += (delta - P.steer) * Math.min(1, dt * 10);
+    // 2. decompose velocity in new heading
+    const nfx = Math.sin(P.heading), nfy = Math.cos(P.heading), nrx = Math.cos(P.heading), nry = -Math.sin(P.heading);
+    let vF = P.ve * nfx + P.vn * nfy, vS = P.ve * nrx + P.vn * nry;
+    if (grounded) {
+      const thr = inp.thr;
+      if (thr > 0) { // accelerate
+        if (vF < 0) vF += (car ? 20 : 8) * dt;
+        else vF += (car ? 9 : 3.2) * thr * Math.max(0.05, 1 - vF / maxF) * dt * (car ? 1.2 : 1) + (car && inp.boost ? 6 * dt : 0);
+      } else if (thr < 0) { // brake / reverse
+        if (vF > 0.3) vF -= (car ? 17 : 8) * dt;
+        else vF -= (car ? 5 : 1.5) * Math.max(0.05, 1 + vF / maxR) * dt * -thr;
+      } else { // coast
+        const drag = (car ? 0.16 : 0.45) * vF * dt + Math.sign(vF) * (car ? 0.8 : 1.1) * dt;
+        if (Math.abs(vF) < Math.abs(drag)) vF = 0; else vF -= drag;
+      }
+      if (inp.jump) { // handbrake
+        vF -= Math.sign(vF) * Math.min(Math.abs(vF), (car ? 9 : 10) * dt);
+      }
+      const grip = inp.jump && car ? 1.2 : car ? 7.5 : 9;
+      vS *= Math.exp(-grip * dt);
+      vF = clamp(vF, -maxR, maxF * 1.05);
+      // gravity along the slope + walls
+      vF -= 9.8 * slope * (car ? 0.55 : 0.8) * dt;
+      if (slope > (car ? 1.1 : 0.9) && vF > 0) { vF = -vF * 0.15; }
+    }
+    P.ve = vF * nfx + vS * nrx; P.vn = vF * nfy + vS * nry;
+    P.vf = vF; vf = vF;
+    // visual: lean (scooter) / body roll
+    const lat = vS; // drift
+    P.lean += ((car ? -inp.str * Math.abs(vF) * 0.004 : inp.str * Math.abs(vF) * 0.035) - P.lean) * Math.min(1, dt * 6);
+    P.lean = clamp(P.lean, -0.45, 0.45);
+    P.wheel += vF * dt / (car ? 0.34 : 0.17);
+  }
+
+  // integrate position
+  const [dl, da] = metersToRad(P.ve * dt, P.vn * dt, P.lat, P.h);
+  P.lon += dl; P.lat += da;
+  if (P.lat > 1.5) P.lat = 1.5; if (P.lat < -1.5) P.lat = -1.5;
+
+  // vertical
+  const g = groundAt(P.lat, P.lon); if (g !== undefined) P.groundRaw = g;
+  P.groundS += (P.groundRaw - P.groundS) * Math.min(1, dt * 30);
+  const grounded2 = P.vz <= 0 && (P.h - P.groundS) < (0.25 + 0.04 * Math.abs(P.vf));
+  if (grounded2) { P.h = P.groundS; P.vz = 0; }
+  else { P.vz -= 9.8 * dt; P.h += P.vz * dt; if (P.h <= P.groundS) { P.h = P.groundS; P.vz = 0; } }
+
+  // orientation (tilt to terrain)
+  if (m !== 'walk') {
+    const tp = Math.atan2(gF - gB, 2 * L), tr = Math.atan2(gL - gR, 2 * L * .6);
+    const k = Math.min(1, dt * 12);
+    P.pitch += (tp - P.pitch) * k; P.roll += (tr + P.lean - P.roll) * k;
+  } else { P.pitch *= .8; P.roll *= .8; }
+
+  // collisions with traffic
+  for (const c of traffic.cars) {
+    const dE = (c.lon - P.lon) * (6378137 + P.h) * Math.cos(P.lat), dN = (c.lat - P.lat) * (6378137 + P.h);
+    const d = Math.hypot(dE, dN), R = m === 'car' ? 3.0 : m === 'scooter' ? 2.4 : 1.9;
+    if (d < R && d > 0.01) {
+      const nE = -dE / d, nN = -dN / d, pen = R - d;
+      const [pl, pa] = metersToRad(nE * pen, nN * pen, P.lat, P.h); P.lon += pl; P.lat += pa;
+      const vn = P.ve * nE + P.vn * nN; // component toward the car is negative
+      if (vn < 0) { P.ve -= vn * nE * 1.6; P.vn -= vn * nN * 1.6; P.ve *= .85; P.vn *= .85; }
+      c.pause = 1.5;
+    }
+  }
+
+  // update model
+  const mdl = models[m]; if (!mdl) return;
+  const ph = m === 'walk' && Math.hypot(P.ve, P.vn) < .2 ? P.heading : P.heading;
+  mdl.modelMatrix = modelMatrix(P.lat, P.lon, P.h, ph, P.pitch, P.roll, mdl.modelMatrix);
+  if (m === 'car') {
+    ['wFL', 'wFR'].forEach(n => setNode(mdl, n, -P.steer * 1.0, P.wheel));
+    ['wRL', 'wRR'].forEach(n => setNode(mdl, n, 0, P.wheel));
+  } else if (m === 'scooter') {
+    setNode(mdl, 'wF', -P.steer * 0.6, P.wheel); setNode(mdl, 'wR', 0, P.wheel);
+  } else {
+    const a = Math.sin(P.phase) * clamp(P.vf / 3, 0, 1) * 0.75;
+    setNode(mdl, 'legL', 0, a); setNode(mdl, 'legR', 0, -a);
+    setNode(mdl, 'armL', 0, -a * .8); setNode(mdl, 'armR', 0, a * .8);
+  }
+}
+
+/* =====================================================================
+   Camera
+   ===================================================================== */
+function updateCamera(dt, t) {
+  const m = P.mode, [range0, pitch0] = MODES[m].cam;
+  if (m !== 'walk' && !cam.dragging && t - cam.lastDrag > 1.8) {
+    const want = P.heading + (P.vf < -1 ? Math.PI : 0);
+    const spd = Math.abs(P.vf);
+    cam.heading += angDiff(cam.heading, want) * Math.min(1, dt * (1.5 + spd * 0.12));
+    cam.pitch += (pitch0 - cam.pitch) * Math.min(1, dt * 1.5);
+  }
+  const range = (range0 + Math.abs(P.vf) * (m === 'car' ? 0.07 : 0.2)) * cam.zoom;
+  const eye = m === 'walk' ? 1.5 : m === 'scooter' ? 1.5 : 1.2;
+  const target = Cesium.Cartesian3.fromRadians(P.lon, P.lat, P.h + eye);
+  let pitch = cam.pitch;
+  for (let i = 0; i < 6; i++) {
+    viewer.camera.lookAt(target, new Cesium.HeadingPitchRange(cam.heading, pitch, range));
+    const cp = viewer.camera.positionCartographic;
+    const gg = globe.getHeight(cp);
+    if (gg === undefined || cp.height > gg + 1.2) break;
+    pitch += 0.15;
+  }
+}
+
+/* =====================================================================
+   Traffic (roads from OpenStreetMap via Overpass)
+   ===================================================================== */
+const traffic = { cars: [], urls: [], center: null, lastFetch: -99, loading: false, ways: 0, enabled: true, gen: 0 };
+const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.kumi.systems/api/interpreter'];
+async function fetchRoads(lat, lon) {
+  const latD = lat / D2R, lonD = lon / D2R, dLon = 0.0055 / Math.cos(lat);
+  const s = latD - 0.0055, n = latD + 0.0055, w = lonD - dLon, e = lonD + dLon;
+  const q = `[out:json][timeout:20];way["highway"~"^(motorway|trunk|primary|secondary|tertiary|unclassified|residential|living_street)$"](${s.toFixed(5)},${w.toFixed(5)},${n.toFixed(5)},${e.toFixed(5)});out geom;`;
+  for (const url of OVERPASS) {
+    try {
+      const r = await fetch(url, { method: 'POST', body: 'data=' + encodeURIComponent(q), headers: { 'Content-Type': 'application/x-www-form-urlencoded' } });
+      if (!r.ok) continue;
+      return (await r.json()).elements || [];
+    } catch (e) { /* try next */ }
+  }
+  return null;
+}
+function clearTraffic() {
+  traffic.gen++;
+  traffic.cars.forEach(c => { if (c.model) scene.primitives.remove(c.model); });
+  traffic.cars = [];
+}
+async function refreshTraffic(force) {
+  const t = performance.now() / 1000;
+  if (traffic.loading || !traffic.enabled || !started) return;
+  if (!force && traffic.center) {
+    const d = Math.hypot((P.lon - traffic.center[1]) * Math.cos(P.lat), P.lat - traffic.center[0]) * 6378137;
+    if (d < 280 || t - traffic.lastFetch < 12) return;
+  }
+  traffic.loading = true; traffic.lastFetch = t;
+  const lat = P.lat, lon = P.lon, gen = ++traffic.gen;
+  const els = await fetchRoads(lat, lon);
+  traffic.loading = false;
+  if (!traffic.enabled || gen !== traffic.gen) return;
+  if (!els) { $('trafficInfo').textContent = 'ruch: Overpass niedostępny'; return; }
+  traffic.center = [lat, lon];
+  const roads = [];
+  for (const el of els) {
+    if (!el.geometry || el.geometry.length < 2) continue;
+    const pts = el.geometry.map(g => ({ lat: g.lat * D2R, lon: g.lon * D2R }));
+    const cum = [0];
+    for (let i = 1; i < pts.length; i++) {
+      const dE = (pts[i].lon - pts[i-1].lon) * 6378137 * Math.cos(pts[i].lat), dN = (pts[i].lat - pts[i-1].lat) * 6378137;
+      cum.push(cum[i-1] + Math.hypot(dE, dN));
+    }
+    if (cum[cum.length - 1] > 45) roads.push({ pts, cum, hw: el.tags && el.tags.highway });
+  }
+  traffic.ways = roads.length;
+  // drop old cars, spawn new ones
+  traffic.cars.forEach(c => { if (c.model) scene.primitives.remove(c.model); });
+  traffic.cars = [];
+  roads.sort(() => Math.random() - .5);
+  const N = Math.min(18, roads.length);
+  for (let i = 0; i < N; i++) {
+    const r = roads[i], len = r.cum[r.cum.length - 1];
+    const c = { r, s: Math.random() * len, dir: Math.random() < .5 ? 1 : -1, speed: (r.hw === 'residential' || r.hw === 'living_street' ? 6 : 11) + Math.random() * 4,
+      lat: r.pts[0].lat, lon: r.pts[0].lon, h: 0, hd: 0, pitch: 0, pause: 0, model: null };
+    traffic.cars.push(c);
+    Cesium.Model.fromGltfAsync({ url: traffic.urls[i % traffic.urls.length], allowPicking: false }).then(mod => {
+      if (gen !== traffic.gen || !traffic.cars.includes(c)) return;
+      scene.primitives.add(mod); c.model = mod;
+    }).catch(() => {});
+  }
+  $('trafficInfo').textContent = `ruch: ${N} aut · ${roads.length} dróg OSM`;
+}
+function updateTraffic(dt) {
+  for (const c of traffic.cars) {
+    const r = c.r, len = r.cum[r.cum.length - 1];
+    if (c.pause > 0) c.pause -= dt; else c.s += c.dir * c.speed * dt;
+    if (c.s > len) { c.s = len; c.dir = -1; } else if (c.s < 0) { c.s = 0; c.dir = 1; }
+    let i = 1; while (i < r.cum.length - 1 && r.cum[i] < c.s) i++;
+    const seg = r.cum[i] - r.cum[i-1] || 1, f = clamp((c.s - r.cum[i-1]) / seg, 0, 1);
+    const a = r.pts[i-1], b = r.pts[i];
+    c.lat = a.lat + (b.lat - a.lat) * f; c.lon = a.lon + (b.lon - a.lon) * f;
+    // offset to the right-hand lane
+    let hd = Math.atan2((b.lon - a.lon) * Math.cos(a.lat), b.lat - a.lat); if (c.dir < 0) hd += Math.PI;
+    const off = 1.6, [ol, oa] = metersToRad(Math.cos(hd) * off, -Math.sin(hd) * off, c.lat, c.h);
+    const lat = c.lat + oa, lon = c.lon + ol;
+    const g = groundAt(lat, lon); if (g !== undefined) c.h += (g - c.h) * Math.min(1, dt * 15);
+    c.hd += angDiff(c.hd, hd) * Math.min(1, dt * 8);
+    if (c.model) c.model.modelMatrix = modelMatrix(lat, lon, c.h, c.hd, 0, 0, c.model.modelMatrix);
+    c.lat = lat; c.lon = lon; // for collisions (lane-adjusted)
+  }
+}
+
+/* =====================================================================
+   Sound
+   ===================================================================== */
+function initSound() {
+  try {
+    const ac = new (window.AudioContext || window.webkitAudioContext)();
+    const o1 = ac.createOscillator(), o2 = ac.createOscillator(), g = ac.createGain(), f = ac.createBiquadFilter();
+    o1.type = 'sawtooth'; o2.type = 'square'; f.type = 'lowpass'; f.frequency.value = 600; g.gain.value = 0;
+    o1.connect(f); o2.connect(f); f.connect(g); g.connect(ac.destination); o1.start(); o2.start();
+    snd = { ac, o1, o2, g, f };
+  } catch (e) { snd = null; }
+}
+function updateSound() {
+  if (!snd) return;
+  const on = $('snd').checked, m = P.mode, v = Math.abs(P.vf);
+  let freq = 0, vol = 0, cut = 500;
+  if (m === 'car') { freq = 38 + v * 3.3; vol = .05; cut = 350 + v * 25; }
+  else if (m === 'scooter') { freq = 160 + v * 28; vol = .018; cut = 900; }
+  const t = snd.ac.currentTime;
+  snd.o1.frequency.setTargetAtTime(freq, t, .05); snd.o2.frequency.setTargetAtTime(freq * 0.5, t, .05);
+  snd.f.frequency.setTargetAtTime(cut, t, .1);
+  snd.g.gain.setTargetAtTime(on ? vol * (m === 'car' ? .6 + Math.min(1, getInput().thr * .6 + .4) * .4 : 1) : 0, t, .1);
+}
+
+/* =====================================================================
+   HUD, time, teleport
+   ===================================================================== */
+function updateHUD() {
+  $('kmh').textContent = Math.round(Math.abs(P.vf) * 3.6);
+  $('lat').textContent = (P.lat / D2R).toFixed(5); $('lon').textContent = (P.lon / D2R).toFixed(5);
+  $('alt').textContent = P.h.toFixed(0);
+  const hd = ((P.heading / D2R) % 360 + 360) % 360;
+  $('compass').textContent = ['N','NE','E','SE','S','SW','W','NW'][Math.round(hd / 45) % 8] + ' ' + Math.round(hd) + '°';
+  const jd = viewer.clock.currentTime; const d = Cesium.JulianDate.toDate(jd);
+  const hr = ((d.getUTCHours() + d.getUTCMinutes() / 60 + P.lon / D2R / 15) % 24 + 24) % 24;
+  $('clk').textContent = String(Math.floor(hr)).padStart(2, '0') + ':' + String(Math.floor(hr % 1 * 60)).padStart(2, '0');
+  if ($('flow').checked) { $('hour').value = hr; $('hourv').textContent = hr.toFixed(1); }
+}
+function setLocalHour(hr) {
+  const now = new Date();
+  const base = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 0, 0, 0);
+  const utcH = hr - P.lon / D2R / 15;
+  viewer.clock.currentTime = Cesium.JulianDate.fromDate(new Date(base + utcH * 3600e3));
+}
+async function teleport(latDeg, lonDeg) {
+  $('loading').style.display = 'flex';
+  const lat = latDeg * D2R, lon = lonDeg * D2R;
+  let h = 0;
+  try {
+    if (hasTerrain) { const r = await Cesium.sampleTerrainMostDetailed(viewer.terrainProvider, [new Cesium.Cartographic(lon, lat)]); h = r[0].height || 0; }
+  } catch (e) { /* use 0 */ }
+  Object.assign(P, { lat, lon, h: h + 1, groundRaw: h, groundS: h, vz: 0, ve: 0, vn: 0, vf: 0, pitch: 0, roll: 0 });
+  clearTraffic(); traffic.center = null;
+  setLocalHour(parseFloat($('hour').value));
+  cam.heading = P.heading;
+  // wait for tiles around the player
+  const t0 = performance.now();
+  await new Promise(res => { const iv = setInterval(() => {
+    if (globe.tilesLoaded || performance.now() - t0 > 8000) { clearInterval(iv); res(); } }, 200); });
+  const g = groundAt(P.lat, P.lon); if (g !== undefined) { P.groundRaw = P.groundS = g; P.h = g; }
+  $('loading').style.display = 'none';
+  $('loc').textContent = '';
+  refreshTraffic(true);
+}
+function respawn() {
+  P.vz = 0; P.ve = P.vn = 0; P.vf = 0; P.pitch = P.roll = 0; P.h = P.groundS + 0.5;
+}
+
+/* =====================================================================
+   Boot
+   ===================================================================== */
+async function boot(token) {
+  hasIon = !!token;
+  $('start').style.display = 'none';
+  $('loading').style.display = 'flex';
+  Cesium.Ion.defaultAccessToken = token || '';
+  let terrainProvider = new Cesium.EllipsoidTerrainProvider();
+  let baseLayer, satLayer = null;
+  if (hasIon) {
+    try { terrainProvider = await Cesium.createWorldTerrainAsync({ requestVertexNormals: true }); hasTerrain = true; }
+    catch (e) { toast('Nie udało się załadować Cesium World Terrain — sprawdź token. Płaski teren.'); }
+    try { satLayer = Cesium.ImageryLayer.fromProviderAsync(Cesium.createWorldImageryAsync({ style: Cesium.IonWorldImageryStyle.AERIAL })); } catch (e) {}
+  }
+  const osm = () => new Cesium.ImageryLayer(new Cesium.OpenStreetMapImageryProvider({ url: 'https://tile.openstreetmap.org/' }));
+  layers.osm = osm(); layers.sat = satLayer;
+  baseLayer = satLayer || layers.osm;
+  if (!satLayer) { $('imagery').value = 'osm'; $('imagery').querySelector('option[value=sat]').disabled = true; }
+
+  viewer = new Cesium.Viewer('cesium', {
+    baseLayer, terrainProvider, baseLayerPicker: false, geocoder: false, homeButton: false, sceneModePicker: false,
+    navigationHelpButton: false, animation: false, timeline: false, fullscreenButton: false, infoBox: false,
+    selectionIndicator: false, scene3DOnly: true, shouldAnimate: false, msaaSamples: 4,
+  });
+  scene = viewer.scene; globe = scene.globe;
+  viewer.resolutionScale = Math.min(window.devicePixelRatio || 1, 1.5);
+  globe.enableLighting = true; globe.depthTestAgainstTerrain = true;
+  globe.maximumScreenSpaceError = 1.6; globe.showGroundAtmosphere = true;
+  scene.highDynamicRange = false; scene.fog.enabled = true; scene.fog.density = 0.0004;
+  scene.skyAtmosphere.show = true;
+  const sc = scene.screenSpaceCameraController; sc.enableInputs = false;
+  setupCameraInput(); setupTouch();
+
+  // models
+  const mk = async (name, parts) => {
+    const mod = await Cesium.Model.fromGltfAsync({ url: buildGLB(parts), allowPicking: false });
+    mod.show = false; scene.primitives.add(mod); models[name] = mod; return mod;
+  };
+  await mk('car', carParts(0xd8352a)); await mk('scooter', SCOOTER_PARTS); await mk('walk', PED_PARTS);
+  [0x2f6fd6, 0xe8e8ec, 0x2a2a30, 0xe0a83e, 0x3d9a5f, 0x8a5cd6, 0xb0b4bd].forEach(c => traffic.urls.push(buildGLB(carParts(c))));
+
+  // buildings
+  if (hasIon) {
+    try { osmTileset = await Cesium.createOsmBuildingsAsync(); osmTileset.maximumScreenSpaceError = 12; scene.primitives.add(osmTileset); }
+    catch (e) { toast('Budynki OSM niedostępne — dodaj asset „Cesium OSM Buildings" do swojego konta ion (Asset Depot).'); $('bld').checked = false; $('bld').disabled = true; }
+  } else { $('bld').checked = false; $('bld').disabled = true; }
+
+  P.mode = ''; setMode('car');
+  P.mode = 'car'; for (const k in models) models[k].show = (k === 'car');
+  document.querySelectorAll('#modes button').forEach(b => b.classList.toggle('on', b.dataset.m === 'car'));
+  started = true;
+  await teleport(PLACES[0][1], PLACES[0][2]);
+  if (hasIon) { initSound(); }
+  viewer.clock.onTick.addEventListener(() => {
+    const t = performance.now() / 1000; const dt = clamp(t - (lastT || t), 0.001, 0.05); lastT = t;
+    updatePlayer(dt, t); updateTraffic(dt); updateCamera(dt, t); updateHUD(); updateSound();
+    if (!(P.lat === P.lat)) respawn();
+    if (t - (boot._rt || 0) > 1) { boot._rt = t; refreshTraffic(false); }
+  });
+  if (!hasIon) toast('Tryb bez tokena: płaski teren, mapa OSM, bez budynków. Wklej token ion, żeby zobaczyć prawdziwy teren i budynki 3D.', 9000);
+}
+
+// UI wiring
+PLACES.forEach((p, i) => { const o = document.createElement('option'); o.value = i; o.textContent = p[0]; $('place').appendChild(o); });
+$('place').addEventListener('change', e => { const p = PLACES[+e.target.value]; $('loc').textContent = p[0]; teleport(p[1], p[2]); $('place').blur(); });
+$('goto').addEventListener('click', () => {
+  const m = $('coord').value.match(/(-?\d+(?:\.\d+)?)\s*[,; ]\s*(-?\d+(?:\.\d+)?)/);
+  if (!m) return toast('Format: lat, lon  (np. 52.23, 21.01)', 3000);
+  teleport(+m[1], +m[2]);
+});
+$('hour').addEventListener('input', e => { $('flow').checked = false; viewer.clock.shouldAnimate = false; $('hourv').textContent = (+e.target.value).toFixed(1); setLocalHour(+e.target.value); });
+$('flow').addEventListener('change', e => { viewer.clock.shouldAnimate = e.target.checked; viewer.clock.multiplier = 120; });
+$('bld').addEventListener('change', e => { if (osmTileset) osmTileset.show = e.target.checked; });
+$('traffic').addEventListener('change', e => { traffic.enabled = e.target.checked; if (e.target.checked) refreshTraffic(true); else { clearTraffic(); $('trafficInfo').textContent = 'ruch: wyłączony'; } });
+$('imagery').addEventListener('change', e => {
+  const want = layers[e.target.value]; if (!want) return;
+  viewer.imageryLayers.removeAll(false); viewer.imageryLayers.add(want);
+});
+$('snd').addEventListener('change', () => { if (snd && snd.ac.state === 'suspended') snd.ac.resume(); });
+['keydown', 'keyup'].forEach(ev => $('coord').addEventListener(ev, e => e.stopPropagation()));
+
+const saved = new URLSearchParams(location.search).get('token') || localStorage.getItem('cesiumIonToken') || '';
+$('token').value = saved;
+$('go').addEventListener('click', () => {
+  const t = $('token').value.trim();
+  if (!t) return toast('Wklej token albo wybierz start bez tokena.', 3000);
+  localStorage.setItem('cesiumIonToken', t); boot(t).catch(err => { console.error(err); toast('Błąd startu: ' + err.message); });
+});
+$('gofree').addEventListener('click', () => boot('').catch(err => { console.error(err); toast('Błąd startu: ' + err.message); }));
+if (new URLSearchParams(location.search).has('autostart')) setTimeout(() => (saved ? $('go') : $('gofree')).click(), 50);
+</script>
+</body>
+</html>
