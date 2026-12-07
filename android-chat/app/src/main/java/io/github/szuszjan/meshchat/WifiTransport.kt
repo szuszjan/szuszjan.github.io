@@ -143,6 +143,7 @@ class WifiTransport(ctx: Context) : Transport {
             Socket().use { s ->
                 s.connect(addr, 3000)
                 DataOutputStream(s.getOutputStream()).apply { writeUTF(payload); flush() }
+                Unit
             }
         }
     }
