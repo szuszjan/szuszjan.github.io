@@ -228,7 +228,21 @@
       const big = s >= 0.45;
       const visGates = [];
       for (let i = 0; i < c.size; i++) if (c.op[i] >= T.IN && vis(px[i] - 14, py[i] - 2, px[i] + BW + 4, py[i] + BH + 2)) visGates.push(i);
-      if (!big) {
+      if (!big && BW * s * d < 5) {                // far away: write tiny gates straight into a pixel buffer
+        const cw = this.cv.width, chh = this.cv.height;
+        if (!this.img || this.img.width !== cw || this.img.height !== chh) {
+          this.img = new ImageData(cw, chh); this.u32 = new Uint32Array(this.img.data.buffer);
+          this.off = document.createElement('canvas'); this.off.width = cw; this.off.height = chh;
+        }
+        const u = this.u32; u.fill(0);
+        const gw = Math.max(1, Math.round(BW * s * d)), gh = Math.max(1, Math.round(BH * s * d));
+        for (const i of visGates) {
+          const X = Math.round((ox + px[i] * s) * d), Y = Math.round((oy + py[i] * s) * d), col = v[i] ? 0xff304aff : 0xff3a4a2c;
+          for (let yy = Math.max(0, Y); yy < Math.min(chh, Y + gh); yy++) { const row = yy * cw; for (let xx = Math.max(0, X); xx < Math.min(cw, X + gw); xx++) u[row + xx] = col; }
+        }
+        this.off.getContext('2d').putImageData(this.img, 0, 0);
+        ctx.drawImage(this.off, 0, 0, this.W, this.H);
+      } else if (!big) {
         const on = new Path2D(), off = new Path2D();
         for (const i of visGates) (v[i] ? on : off).rect(ox + px[i] * s, oy + py[i] * s, Math.max(1.5, BW * s), Math.max(1.5, BH * s));
         ctx.fillStyle = '#2c4a3a'; ctx.fill(off);

@@ -1,13 +1,14 @@
-/* Gate Blocks — a falling-block game built ONLY from 2-input logic gates.
+/* Gate engine — netlist builder + simulator for games built ONLY from 2-input logic gates.
  *
  * Primitive cells: NOT, AND, OR, XOR, NAND, NOR, XNOR (plus constant 0/1 and input pins).
  * Memory is made of gates too: every flip-flop is a master–slave pair of gated latches,
  * each latch = OR(AND(D, EN), AND(Q, NOT EN)) with Q fed back into itself.
  *
  * This file contains:
- *   1. Builder   – a tiny netlist generator (constant folding, gate sharing, NOT-merging)
- *   2. buildGame – the complete game circuit (board RAM, piece ROM, collision, line clear, ...)
- *   3. compile   – levelises the netlist into flat typed arrays for a fast simulator
+ *   1. Builder – a tiny netlist generator (constant folding, gate sharing, NOT-merging)
+ *   2. compile – levelises the netlist into flat typed arrays for a fast simulator
+ *   3. Sim     – evaluates the gates; one clock = two passes (clk=1, clk=0)
+ * The games themselves are in games.js.
  *
  * The JavaScript here only *wires gates together*. At run time the page only toggles the
  * clock / key input pins, evaluates gates, and reads the 512 screen output pins.
@@ -105,6 +106,16 @@
     inc(A) { let c = 1; return A.map(x => { const s = this.XOR(x, c); c = this.AND(x, c); return s; }); }
     dec(A) { let br = 1; return A.map(x => { const s = this.XOR(x, br); br = this.AND(this.NOT(x), br); return s; }); }
     eqConst(A, v) { return this.andN(A.map((x, i) => ((v >> i) & 1) ? x : this.NOT(x))); }
+    eqBus(A, B) { return this.andN(A.map((x, i) => this.XNOR(x, B[i]))); }
+    add(A, B) {                              // ripple-carry adder, same width as A
+      let c = 0;
+      return A.map((x, i) => { const y = B[i] || 0, t = this.XOR(x, y); const s = this.XOR(t, c); c = this.OR(this.AND(x, y), this.AND(t, c)); return s; });
+    }
+    sub(A, B) {                              // A − B, returns { d, borrow }
+      let c = 1;
+      const d = A.map((x, i) => { const y = this.NOT(B[i] || 0), t = this.XOR(x, y); const s = this.XOR(t, c); c = this.OR(this.AND(x, y), this.AND(t, c)); return s; });
+      return { d, borrow: this.NOT(c) };
+    }
 
     decoder(A, n) {                          // one-hot decoder, outputs 0..n-1
       const rec = (bits, lim) => {
@@ -146,216 +157,6 @@
     regBus(n, name) { const r = []; for (let i = 0; i < n; i++) r.push(this.reg(name)); return r; }
     q(R) { return R.map(r => r.q); }
     setBus(R, D) { R.forEach((r, i) => this.setD(r, D[i])); }
-  }
-
-  // ─────────────────────────────── piece shapes ───────────────────────────────
-  // 4×4 boxes, every rotation pushed up so that row 0 of the box is never empty.
-  function shapeTable() {
-    const base = [
-      { n: 4, cells: [[1, 0], [1, 1], [1, 2], [1, 3]] },          // I
-      { n: 2, cells: [[0, 0], [0, 1], [1, 0], [1, 1]] },          // O
-      { n: 3, cells: [[0, 1], [1, 0], [1, 1], [1, 2]] },          // T
-      { n: 3, cells: [[0, 1], [0, 2], [1, 0], [1, 1]] },          // S
-      { n: 3, cells: [[0, 0], [0, 1], [1, 1], [1, 2]] },          // Z
-      { n: 3, cells: [[0, 0], [1, 0], [1, 1], [1, 2]] },          // J
-      { n: 3, cells: [[0, 2], [1, 0], [1, 1], [1, 2]] },          // L
-    ];
-    const table = new Array(32).fill(0);                          // address = type | rot<<3
-    base.forEach((p, t) => {
-      let cells = p.cells;
-      for (let rot = 0; rot < 4; rot++) {
-        const top = Math.min(...cells.map(c => c[0]));
-        let m = 0;
-        for (const [r, c] of cells) m |= 1 << ((r - top) * 4 + (c + (p.n === 2 ? 1 : 0)));
-        table[t | (rot << 3)] = m;
-        cells = cells.map(([r, c]) => [c, p.n - 1 - r]);         // rotate clockwise
-      }
-    });
-    return table;
-  }
-
-  // ─────────────────────────────── game circuit ───────────────────────────────
-  const W = 16, H = 32;          // screen / playfield
-  const EW = 24, EH = 36;        // board extended with 4 wall columns each side and 4 floor rows
-
-  function buildGame() {
-    const g = new Builder();
-    g.section('wejścia');
-    const rst = g.input('reset');
-    const kL = g.input('left'), kR = g.input('right'), kD = g.input('down'),
-          kU = g.input('up'), kRot = g.input('rotate');
-    const nrst = g.NOT(rst);
-
-    // ── state registers ──
-    const board = []; for (let r = 0; r < H; r++) board.push(g.regBus(W, 'pamięć planszy'));
-    const PS = 'rejestry klocka';
-    const rActive = g.reg(PS), rOver = g.reg(PS);
-    const rType = g.regBus(3, PS), rRot = g.regBus(2, PS), rX = g.regBus(5, PS), rY = g.regBus(6, PS);
-    const rPhase = g.regBus(2, 'licznik fazy');
-    const RQ = 'kolejka ruchów';
-    const rPd = g.reg(RQ), rHd = g.reg(RQ), rPrt = g.reg(RQ), rPl = g.reg(RQ), rPr = g.reg(RQ);
-    const KB = 'klawiatura';
-    const prevL = g.reg(KB), prevR = g.reg(KB), prevU = g.reg(KB), prevRot = g.reg(KB);
-    const rRep = g.regBus(7, KB), rGrav = g.regBus(8, 'grawitacja'), rLfsr = g.regBus(16, 'losowanie (LFSR)'),
-          rLines = g.regBus(10, 'licznik linii');
-
-    const B = board.map(row => g.q(row));
-    const active = rActive.q, over = rOver.q;
-    const type = g.q(rType), rot = g.q(rRot), X = g.q(rX), Y = g.q(rY);
-    const phase = g.q(rPhase), grav = g.q(rGrav), rep = g.q(rRep), lfsr = g.q(rLfsr), lines = g.q(rLines);
-    g.section('rejestry klocka');
-    const run = g.AND(active, g.NOT(over));
-
-    // ── phase sequencer: 0 = down, 1 = rotate, 2 = left, 3 = right ──
-    g.section('licznik fazy');
-    const [ph0, ph1, ph2, ph3] = g.decoder(phase, 4);
-
-    // ── keyboard: edge detectors + auto-repeat for left/right ──
-    g.section('klawiatura');
-    const edge = (k, p) => g.AND(k, g.NOT(p.q));
-    const eL = edge(kL, prevL), eR = edge(kR, prevR), eU = edge(kU, prevU), eRot = edge(kRot, prevRot);
-    const held = g.OR(kL, kR), anyEdge = g.OR(eL, eR);
-    const repFull = g.andN(rep);
-    const fire = g.AND(g.AND(held, repFull), g.NOT(anyEdge));
-    const repNext = g.muxBus(repFull, g.inc(rep), g.constBus(100, 7));
-    const repD = g.andBus(repNext, g.AND(held, g.NOT(anyEdge)));
-    const evL = g.OR(eL, g.AND(kL, fire)), evR = g.OR(eR, g.AND(kR, fire));
-
-    // ── gravity: faster every 8 cleared lines ──
-    g.section('grawitacja');
-    const hiLines = g.orN(lines.slice(5));
-    const ge1 = g.orN([lines[3], lines[4], hiLines]);
-    const ge2 = g.OR(lines[4], hiLines);
-    const ge3 = g.OR(g.AND(lines[3], lines[4]), hiLines);
-    const tick = g.andN([g.andN(grav.slice(0, 5)), g.OR(grav[5], ge3), g.OR(grav[6], ge2), g.OR(grav[7], ge1)]);
-    const softTick = g.AND(kD, g.andN(grav.slice(0, 4)));
-
-    // ── pending requests (each waits for its phase) ──
-    g.section('kolejka ruchów');
-    const pdIn = g.orN([rPd.q, tick, softTick]);
-    const reqRot = g.OR(rPrt.q, eRot), reqL = g.OR(rPl.q, evL), reqR = g.OR(rPr.q, evR);
-    const doDown = g.AND(ph0, g.OR(pdIn, rHd.q));
-    const doRot = g.AND(ph1, reqRot), doL = g.AND(ph2, reqL), doR = g.AND(ph3, reqR);
-    const req = g.AND(run, g.orN([doDown, doRot, doL, doR]));
-
-    // ── candidate position for this phase ──
-    g.section('pozycja kandydata');
-    const cY = g.muxBus(ph0, Y, g.inc(Y));
-    const cRot = g.muxBus(ph1, rot, g.inc(rot));
-    const cX = g.muxBus(ph2, g.muxBus(ph3, X, g.inc(X)), g.dec(X));
-
-    // ── piece ROM (two copies: current piece and candidate) ──
-    g.section('ROM kształtów');
-    const table = shapeTable();
-    const curMask = g.rom(type.concat(rot), table, 16);
-    const candMask = g.rom(type.concat(cRot), table, 16);
-
-    // ── collision detector: candidate piece vs. board + walls + floor ──
-    g.section('detektor kolizji');
-    const cCol = g.decoder(cX, EW), cRow = g.decoder(cY, EH);
-    const srow = [];
-    for (let k = 0; k < 4; k++) {
-      srow.push([]);
-      for (let e = 0; e < EW; e++) {
-        const t = [];
-        for (let j = 0; j < 4; j++) if (e - j >= 0) t.push(g.AND(candMask[k * 4 + j], cCol[e - j]));
-        srow[k].push(g.orN(t));
-      }
-    }
-    const hits = [];
-    for (let r = 0; r < EH; r++) for (let e = 0; e < EW; e++) {
-      const t = [];
-      for (let k = 0; k < 4; k++) if (r - k >= 0) t.push(g.AND(cRow[r - k], srow[k][e]));
-      const cand = g.orN(t);
-      const solid = (r >= H || e < 4 || e >= 4 + W) ? 1 : B[r][e - 4];
-      hits.push(g.AND(cand, solid));
-    }
-    const collide = g.orN(hits);
-
-    // ── current piece drawn onto the 16×32 grid ──
-    g.section('rysowanie klocka');
-    const col = g.decoder(X, EW), row = g.decoder(Y, H);
-    const prow = [];
-    for (let k = 0; k < 4; k++) {
-      prow.push([]);
-      for (let c = 0; c < W; c++) {
-        const t = [];
-        for (let j = 0; j < 4; j++) t.push(g.AND(curMask[k * 4 + j], col[c + 4 - j]));
-        prow[k].push(g.orN(t));
-      }
-    }
-    const cell = [];
-    for (let r = 0; r < H; r++) {
-      cell.push([]);
-      for (let c = 0; c < W; c++) {
-        const t = [];
-        for (let k = 0; k < 4; k++) if (r - k >= 0) t.push(g.AND(row[r - k], prow[k][c]));
-        cell[r].push(g.AND(g.orN(t), active));
-      }
-    }
-
-    // ── move / lock ──
-    g.section('rejestry klocka');
-    const commit = g.AND(req, g.NOT(collide));
-    const lock = g.AND(g.AND(run, doDown), collide);
-
-    // ── board: merge locked piece, then remove the lowest full row (one per clock) ──
-    g.section('kasowanie linii');
-    const B1 = B.map((rowB, r) => rowB.map((b, c) => g.OR(b, g.AND(lock, cell[r][c]))));
-    const full = B1.map(rowB => g.andN(rowB));
-    const below = new Array(H);
-    below[H - 1] = full[H - 1];
-    for (let r = H - 2; r >= 0; r--) below[r] = g.OR(full[r], below[r + 1]);
-    const anyFull = below[0];
-    for (let r = 0; r < H; r++)
-      for (let c = 0; c < W; c++) {
-        const above = r > 0 ? B1[r - 1][c] : 0;
-        g.setD(board[r][c], g.AND(g.MUX(below[r], B1[r][c], above), nrst));
-      }
-
-    // ── spawn ──
-    g.section('losowanie (LFSR)');
-    const spawn = g.andN([g.NOT(active), g.NOT(anyFull), g.NOT(over)]);
-    const l3 = lfsr.slice(0, 3), is7 = g.andN(l3);
-    const rnd = g.muxBus(is7, l3, [lfsr[3], lfsr[4], 0]);
-
-    g.section('rejestry klocka');
-    const setR = (R, v) => g.setBus(R, g.andBus(v, nrst));
-    setR(rType, g.muxBus(spawn, type, rnd));
-    setR(rRot, g.muxBus(spawn, g.muxBus(commit, rot, cRot), [0, 0]));
-    setR(rX, g.muxBus(spawn, g.muxBus(commit, X, cX), g.constBus(10, 5)));
-    setR(rY, g.muxBus(spawn, g.muxBus(commit, Y, cY), g.constBus(0, 6)));
-    setR([rActive], [g.OR(g.AND(active, g.NOT(lock)), spawn)]);
-    setR([rOver], [g.OR(over, g.AND(lock, g.eqConst(Y, 0)))]);
-    setR(rPhase, g.inc(phase));
-
-    setR([rPd], [g.AND(pdIn, g.NOT(ph0))]);
-    setR([rHd], [g.AND(g.OR(rHd.q, g.AND(eU, run)), g.NOT(lock))]);
-    setR([rPrt], [g.AND(reqRot, g.NOT(ph1))]);
-    setR([rPl], [g.AND(reqL, g.NOT(ph2))]);
-    setR([rPr], [g.AND(reqR, g.NOT(ph3))]);
-    setR([prevL, prevR, prevU, prevRot], [kL, kR, kU, kRot]);
-    setR(rRep, repD);
-    setR(rGrav, g.inc(grav));
-    g.section('losowanie (LFSR)');
-    const fbBit = g.XNOR(g.XNOR(g.XNOR(lfsr[15], lfsr[14]), lfsr[12]), lfsr[3]);
-    setR(rLfsr, [fbBit].concat(lfsr.slice(0, 15)));
-    g.section('licznik linii');
-    setR(rLines, g.muxBus(anyFull, lines, g.inc(lines)));
-
-    // ── outputs ──
-    g.section('ekran');
-    for (let r = 0; r < H; r++)
-      for (let c = 0; c < W; c++) g.output(`px_${r}_${c}`, g.OR(B[r][c], cell[r][c]));
-    lines.forEach((n, i) => g.output('lines' + i, n));
-    g.output('over', over); g.output('active', active);
-    phase.forEach((n, i) => g.output('phase' + i, n));
-    X.forEach((n, i) => g.output('x' + i, n));
-    Y.forEach((n, i) => g.output('y' + i, n));
-    type.forEach((n, i) => g.output('type' + i, n));
-    rot.forEach((n, i) => g.output('rot' + i, n));
-    g.output('collide', collide); g.output('lock', lock);
-    return g;
   }
 
   // ─────────────────────── levelise + flatten for simulation ───────────────────────
@@ -436,7 +237,7 @@
     }
   }
 
-  const api = { OP, OP_NAME, Builder, buildGame, compile, Sim, shapeTable, W, H };
+  const api = { OP, OP_NAME, Builder, compile, Sim };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
-  else root.GateBlocks = api;
+  else root.GateEngine = api;
 })(this);
