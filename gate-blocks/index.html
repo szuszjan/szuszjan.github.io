@@ -65,6 +65,23 @@ kbd{font:600 13px Inter,sans-serif;background:#1c5a39;border-radius:4px;padding:
 .how{max-width:1100px;margin:0 auto;display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:22px 36px}
 .how p{margin:0 0 10px;max-width:62ch}
 .how code{font-size:14px;background:light-dark(#d9e4d7,#16241b);padding:1px 5px;border-radius:4px}
+.schw{max-width:1240px;margin:0 auto}
+.schw>p{margin:0 0 14px;color:var(--mut);max-width:72ch}
+.tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px}
+.tools select{font:15px Inter,sans-serif;min-height:44px;border-radius:10px;padding:0 10px;background:light-dark(#fff,#16241b);color:var(--ink);border:1px solid light-dark(#b9c8bc,#2f4a3a);max-width:100%}
+.tools button.alt{background:light-dark(#d4e2d6,#1c5a39);color:var(--ink);box-shadow:none}
+.schem{position:relative;height:min(78vh,820px);min-height:420px;border-radius:14px;overflow:hidden;box-shadow:0 0 0 2px #1b6b42,0 0 0 5px var(--cu2)}
+#sch{position:absolute;inset:0;width:100%;height:100%;touch-action:none;cursor:grab}
+#sch:active{cursor:grabbing}
+.sinfo{position:absolute;right:10px;top:10px;width:min(300px,calc(100% - 20px));max-height:calc(100% - 20px);overflow:auto;background:rgba(10,21,16,.92);color:#d9e8de;border-radius:10px;padding:12px 14px;font-size:13px;box-shadow:inset 0 0 0 1px #2f5a43;display:none}
+.sinfo.on{display:block}
+.sinfo h3{margin:0 0 4px;font:700 16px "Chakra Petch",sans-serif;color:#fff}
+.sinfo ul{list-style:none;margin:4px 0 8px;padding:0;display:grid;gap:3px}
+.sinfo li button{all:unset;cursor:pointer;display:flex;gap:6px;align-items:center;padding:2px 4px;border-radius:4px;width:100%;box-sizing:border-box}
+.sinfo li button:hover,.sinfo li button:focus-visible{background:#1f3a2b}
+.sinfo .x{float:right;all:unset;cursor:pointer;float:right;font-size:18px;line-height:1;color:#9fbfac;padding:2px 6px}
+.dot{width:9px;height:9px;border-radius:50%;background:#2c4a3a;flex:none}.dot.on{background:#ff4a30;box-shadow:0 0 5px #ff4a30}
+.hint{position:absolute;left:10px;bottom:10px;font-size:13px;color:#9fbfac;background:rgba(10,21,16,.8);padding:5px 9px;border-radius:6px;pointer-events:none}
 @media (pointer:coarse){.pad{display:grid}}
 @media (max-width:700px){.pad{order:-1;margin-top:0}.board{grid-template-columns:minmax(0,1fr)}.screen{justify-self:center}#lcd{height:min(58vh,560px);width:calc(min(58vh,560px) / 2)}}
 @media (prefers-reduced-motion:reduce){.l.on{box-shadow:none}}
@@ -116,6 +133,25 @@ kbd{font:600 13px Inter,sans-serif;background:#1c5a39;border-radius:4px;padding:
   </div>
 </main>
 
+<section class="band" style="padding-top:0">
+  <div class="schw">
+    <h2>Schemat — wszystkie bramki na żywo</h2>
+    <p>Każda bramka i każde połączenie układu, pogrupowane w moduły. Bramka świeci, gdy na jej wyjściu jest 1, przewód — gdy niesie 1. Przybliż, żeby zobaczyć symbole; kliknij bramkę, żeby prześledzić jej wejścia i wyjścia. Najlepiej ogląda się przy wolnym zegarze.</p>
+    <div class="tools">
+      <button id="zFit" class="alt">Cały układ</button>
+      <button id="zIn" class="alt" aria-label="Przybliż">＋</button>
+      <button id="zOut" class="alt" aria-label="Oddal">－</button>
+      <select id="zMod" aria-label="Przejdź do modułu"><option value="">Przejdź do modułu…</option></select>
+      <button id="slow" class="alt">Zegar 2 Hz</button>
+    </div>
+    <div class="schem">
+      <canvas id="sch" aria-label="Schemat bramek logicznych gry"></canvas>
+      <div class="sinfo" id="sinfo"></div>
+      <div class="hint">Przeciągnij · kółko lub szczypanie = zoom · klik = bramka</div>
+    </div>
+  </div>
+</section>
+
 <section class="band">
   <div class="how">
     <div>
@@ -140,6 +176,7 @@ kbd{font:600 13px Inter,sans-serif;background:#1c5a39;border-radius:4px;padding:
 </section>
 
 <script src="circuit.js"></script>
+<script src="schematic.js"></script>
 <script>
 {
   const GB = window.GateBlocks;
@@ -231,17 +268,53 @@ kbd{font:600 13px Inter,sans-serif;background:#1c5a39;border-radius:4px;padding:
   const bPause = document.getElementById('bPause');
   function togglePause() { paused = !paused; bPause.textContent = paused ? 'Start' : 'Pauza'; }
   bPause.addEventListener('click', togglePause);
-  document.getElementById('bStep').addEventListener('click', () => { if (!paused) togglePause(); clock(); draw(); panel(); });
+  document.getElementById('bStep').addEventListener('click', () => { if (!paused) togglePause(); clock(); draw(); panel(); sch.dirty = true; if (sch.sel >= 0) showInfo(sch.describe(sch.sel)); });
   document.getElementById('bReset').addEventListener('click', () => { resetClocks = 4; if (paused) { while (resetClocks) clock(); draw(); panel(); } });
+
+  // ── schematic ──
+  const sinfo = document.getElementById('sinfo');
+  const esc = t => String(t).replace(/[&<>"']/g, ch => '&#' + ch.charCodeAt(0) + ';');
+  let infoTick = 0;
+  function showInfo(d) {
+    if (!d) { sinfo.classList.remove('on'); return; }
+    const item = x => `<li><button data-g="${x.id}"><span class="dot${x.v ? ' on' : ''}"></span>${esc(x.name)}</button></li>`;
+    sinfo.innerHTML = `<button class="x" aria-label="Zamknij" data-close>×</button><h3>${esc(d.name)}</h3>
+      <div>${d.type} · moduł: ${esc(d.mod)} · wyjście: <b>${d.value}</b></div>
+      ${d.ins.length || d.consts.length ? `<div style="margin-top:8px">Wejścia:</div><ul>${d.ins.map(item).join('')}${d.consts.map(k => `<li>stała ${k}</li>`).join('')}</ul>` : ''}
+      ${d.outs.length ? `<div>Steruje (${d.outs.length}):</div><ul>${d.outs.slice(0, 60).map(item).join('')}${d.outs.length > 60 ? `<li>… i ${d.outs.length - 60} więcej</li>` : ''}</ul>` : ''}`;
+    sinfo.classList.add('on');
+  }
+  sinfo.addEventListener('click', e => {
+    if (e.target.closest('[data-close]')) { sch.select(-1); return; }
+    const b = e.target.closest('[data-g]'); if (b) sch.select(+b.dataset.g, true);
+  });
+  const sch = new window.GateSchematic(document.getElementById('sch'), circ, sim, showInfo);
+  const zMod = document.getElementById('zMod');
+  sch.L.boxes.slice().sort((a, b) => a.m.name.localeCompare(b.m.name, 'pl')).forEach(b => {
+    const o = document.createElement('option'); o.value = b.m.id; o.textContent = `${b.m.name} (${b.m.gates.length})`; zMod.appendChild(o);
+  });
+  zMod.addEventListener('change', () => { if (zMod.value !== '') sch.showModule(+zMod.value); });
+  document.getElementById('zFit').addEventListener('click', () => sch.fit());
+  document.getElementById('zIn').addEventListener('click', () => sch.zoomAt(1.6, sch.W / 2, sch.H / 2));
+  document.getElementById('zOut').addEventListener('click', () => sch.zoomAt(1 / 1.6, sch.W / 2, sch.H / 2));
+  document.getElementById('slow').addEventListener('click', () => { hzIn.value = 1; setHz(); if (paused) togglePause(); });
+  let schVisible = false;
+  new IntersectionObserver(es => { schVisible = es[0].isIntersecting; sch.dirty = true; }).observe(document.getElementById('sch'));
 
   function frame(now) {
     const dt = Math.min(0.1, (now - last) / 1000); last = now;
+    let ran = false;
     if (!paused) {
       acc += dt * hz;
       let n = Math.min(Math.floor(acc), 3000);
       acc -= Math.floor(acc);
+      ran = n > 0;
       while (n-- > 0) clock();
       draw(); panel();
+    }
+    if (schVisible && (ran || sch.dirty)) {
+      sch.draw();
+      if (sch.sel >= 0 && ran && ++infoTick % 8 === 0) showInfo(sch.describe(sch.sel));
     }
     requestAnimationFrame(frame);
   }

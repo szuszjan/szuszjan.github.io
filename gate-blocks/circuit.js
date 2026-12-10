@@ -24,18 +24,22 @@
   class Builder {
     constructor() {
       this.op = []; this.a = []; this.b = []; this.fb = [];   // fb: bit1 = input a is a feedback wire
+      this.mod = []; this.modNames = ['stałe']; this.cur = 0; // which part of the machine a gate belongs to
       this.hash = new Map();
       this.inputs = {}; this.outputs = {}; this.regs = [];
       this.raw(OP.C0, -1, -1);   // net 0 = constant 0
       this.raw(OP.C1, -1, -1);   // net 1 = constant 1
+      this.section('zegar');
       this.clk = this.input('clk');
       this.nclk = this.NOT(this.clk);
     }
     raw(op, a, b, fb = 0) {
       const id = this.op.length;
-      this.op.push(op); this.a.push(a); this.b.push(b); this.fb.push(fb);
+      this.op.push(op); this.a.push(a); this.b.push(b); this.fb.push(fb); this.mod.push(this.cur);
       return id;
     }
+    modId(name) { let i = this.modNames.indexOf(name); if (i < 0) { i = this.modNames.length; this.modNames.push(name); } return i; }
+    section(name) { this.cur = this.modId(name); }
     input(name) { const id = this.raw(OP.IN, -1, -1); this.inputs[name] = id; return id; }
     output(name, net) { this.outputs[name] = net; return net; }
     gate(op, x, y) {
@@ -122,9 +126,14 @@
     }
 
     // D flip-flop out of gates: master latch (open while clk=0) + slave latch (open while clk=1)
-    reg() { const r = { q: this.raw(OP.OR, -1, -1), d: null }; this.regs.push(r); return r; }
+    reg(name) {
+      const keep = this.cur; if (name) this.section(name);
+      const r = { q: this.raw(OP.OR, -1, -1), d: null, mod: this.cur };
+      this.cur = keep; this.regs.push(r); return r;
+    }
     setD(r, d) {
       r.d = d;
+      const keep = this.cur; this.cur = r.mod;
       const M = this.raw(OP.OR, -1, -1);
       const m1 = this.raw(OP.AND, d, this.nclk);
       const m2 = this.raw(OP.AND, M, this.clk, 1);   // latch keeps its value (feedback)
@@ -132,8 +141,9 @@
       const s1 = this.raw(OP.AND, M, this.clk, 1);   // master → slave (the register boundary)
       const s2 = this.raw(OP.AND, r.q, this.nclk, 1);// slave keeps its value (feedback)
       this.a[r.q] = s1; this.b[r.q] = s2;
+      this.cur = keep;
     }
-    regBus(n) { const r = []; for (let i = 0; i < n; i++) r.push(this.reg()); return r; }
+    regBus(n, name) { const r = []; for (let i = 0; i < n; i++) r.push(this.reg(name)); return r; }
     q(R) { return R.map(r => r.q); }
     setBus(R, D) { R.forEach((r, i) => this.setD(r, D[i])); }
   }
@@ -170,30 +180,38 @@
 
   function buildGame() {
     const g = new Builder();
+    g.section('wejścia');
     const rst = g.input('reset');
     const kL = g.input('left'), kR = g.input('right'), kD = g.input('down'),
           kU = g.input('up'), kRot = g.input('rotate');
     const nrst = g.NOT(rst);
 
     // ── state registers ──
-    const board = []; for (let r = 0; r < H; r++) board.push(g.regBus(W));
-    const rActive = g.reg(), rOver = g.reg();
-    const rType = g.regBus(3), rRot = g.regBus(2), rX = g.regBus(5), rY = g.regBus(6);
-    const rPhase = g.regBus(2);
-    const rPd = g.reg(), rHd = g.reg(), rPrt = g.reg(), rPl = g.reg(), rPr = g.reg();
-    const prevL = g.reg(), prevR = g.reg(), prevU = g.reg(), prevRot = g.reg();
-    const rRep = g.regBus(7), rGrav = g.regBus(8), rLfsr = g.regBus(16), rLines = g.regBus(10);
+    const board = []; for (let r = 0; r < H; r++) board.push(g.regBus(W, 'pamięć planszy'));
+    const PS = 'rejestry klocka';
+    const rActive = g.reg(PS), rOver = g.reg(PS);
+    const rType = g.regBus(3, PS), rRot = g.regBus(2, PS), rX = g.regBus(5, PS), rY = g.regBus(6, PS);
+    const rPhase = g.regBus(2, 'licznik fazy');
+    const RQ = 'kolejka ruchów';
+    const rPd = g.reg(RQ), rHd = g.reg(RQ), rPrt = g.reg(RQ), rPl = g.reg(RQ), rPr = g.reg(RQ);
+    const KB = 'klawiatura';
+    const prevL = g.reg(KB), prevR = g.reg(KB), prevU = g.reg(KB), prevRot = g.reg(KB);
+    const rRep = g.regBus(7, KB), rGrav = g.regBus(8, 'grawitacja'), rLfsr = g.regBus(16, 'losowanie (LFSR)'),
+          rLines = g.regBus(10, 'licznik linii');
 
     const B = board.map(row => g.q(row));
     const active = rActive.q, over = rOver.q;
     const type = g.q(rType), rot = g.q(rRot), X = g.q(rX), Y = g.q(rY);
     const phase = g.q(rPhase), grav = g.q(rGrav), rep = g.q(rRep), lfsr = g.q(rLfsr), lines = g.q(rLines);
+    g.section('rejestry klocka');
     const run = g.AND(active, g.NOT(over));
 
     // ── phase sequencer: 0 = down, 1 = rotate, 2 = left, 3 = right ──
+    g.section('licznik fazy');
     const [ph0, ph1, ph2, ph3] = g.decoder(phase, 4);
 
     // ── keyboard: edge detectors + auto-repeat for left/right ──
+    g.section('klawiatura');
     const edge = (k, p) => g.AND(k, g.NOT(p.q));
     const eL = edge(kL, prevL), eR = edge(kR, prevR), eU = edge(kU, prevU), eRot = edge(kRot, prevRot);
     const held = g.OR(kL, kR), anyEdge = g.OR(eL, eR);
@@ -204,6 +222,7 @@
     const evL = g.OR(eL, g.AND(kL, fire)), evR = g.OR(eR, g.AND(kR, fire));
 
     // ── gravity: faster every 8 cleared lines ──
+    g.section('grawitacja');
     const hiLines = g.orN(lines.slice(5));
     const ge1 = g.orN([lines[3], lines[4], hiLines]);
     const ge2 = g.OR(lines[4], hiLines);
@@ -212,6 +231,7 @@
     const softTick = g.AND(kD, g.andN(grav.slice(0, 4)));
 
     // ── pending requests (each waits for its phase) ──
+    g.section('kolejka ruchów');
     const pdIn = g.orN([rPd.q, tick, softTick]);
     const reqRot = g.OR(rPrt.q, eRot), reqL = g.OR(rPl.q, evL), reqR = g.OR(rPr.q, evR);
     const doDown = g.AND(ph0, g.OR(pdIn, rHd.q));
@@ -219,16 +239,19 @@
     const req = g.AND(run, g.orN([doDown, doRot, doL, doR]));
 
     // ── candidate position for this phase ──
+    g.section('pozycja kandydata');
     const cY = g.muxBus(ph0, Y, g.inc(Y));
     const cRot = g.muxBus(ph1, rot, g.inc(rot));
     const cX = g.muxBus(ph2, g.muxBus(ph3, X, g.inc(X)), g.dec(X));
 
     // ── piece ROM (two copies: current piece and candidate) ──
+    g.section('ROM kształtów');
     const table = shapeTable();
     const curMask = g.rom(type.concat(rot), table, 16);
     const candMask = g.rom(type.concat(cRot), table, 16);
 
     // ── collision detector: candidate piece vs. board + walls + floor ──
+    g.section('detektor kolizji');
     const cCol = g.decoder(cX, EW), cRow = g.decoder(cY, EH);
     const srow = [];
     for (let k = 0; k < 4; k++) {
@@ -250,6 +273,7 @@
     const collide = g.orN(hits);
 
     // ── current piece drawn onto the 16×32 grid ──
+    g.section('rysowanie klocka');
     const col = g.decoder(X, EW), row = g.decoder(Y, H);
     const prow = [];
     for (let k = 0; k < 4; k++) {
@@ -271,10 +295,12 @@
     }
 
     // ── move / lock ──
+    g.section('rejestry klocka');
     const commit = g.AND(req, g.NOT(collide));
     const lock = g.AND(g.AND(run, doDown), collide);
 
     // ── board: merge locked piece, then remove the lowest full row (one per clock) ──
+    g.section('kasowanie linii');
     const B1 = B.map((rowB, r) => rowB.map((b, c) => g.OR(b, g.AND(lock, cell[r][c]))));
     const full = B1.map(rowB => g.andN(rowB));
     const below = new Array(H);
@@ -288,10 +314,12 @@
       }
 
     // ── spawn ──
+    g.section('losowanie (LFSR)');
     const spawn = g.andN([g.NOT(active), g.NOT(anyFull), g.NOT(over)]);
     const l3 = lfsr.slice(0, 3), is7 = g.andN(l3);
     const rnd = g.muxBus(is7, l3, [lfsr[3], lfsr[4], 0]);
 
+    g.section('rejestry klocka');
     const setR = (R, v) => g.setBus(R, g.andBus(v, nrst));
     setR(rType, g.muxBus(spawn, type, rnd));
     setR(rRot, g.muxBus(spawn, g.muxBus(commit, rot, cRot), [0, 0]));
@@ -309,11 +337,14 @@
     setR([prevL, prevR, prevU, prevRot], [kL, kR, kU, kRot]);
     setR(rRep, repD);
     setR(rGrav, g.inc(grav));
+    g.section('losowanie (LFSR)');
     const fbBit = g.XNOR(g.XNOR(g.XNOR(lfsr[15], lfsr[14]), lfsr[12]), lfsr[3]);
     setR(rLfsr, [fbBit].concat(lfsr.slice(0, 15)));
+    g.section('licznik linii');
     setR(rLines, g.muxBus(anyFull, lines, g.inc(lines)));
 
     // ── outputs ──
+    g.section('ekran');
     for (let r = 0; r < H; r++)
       for (let c = 0; c < W; c++) g.output(`px_${r}_${c}`, g.OR(B[r][c], cell[r][c]));
     lines.forEach((n, i) => g.output('lines' + i, n));
@@ -357,8 +388,9 @@
     const map = new Int32Array(N).fill(-1);
     order.forEach((old, i) => (map[old] = i));
     const op = new Uint8Array(order.length), A = new Int32Array(order.length), Bv = new Int32Array(order.length);
+    const mod = new Uint16Array(order.length), fb = new Uint8Array(order.length);
     order.forEach((old, i) => {
-      op[i] = g.op[old];
+      op[i] = g.op[old]; mod[i] = g.mod[old]; fb[i] = g.fb[old];
       A[i] = g.a[old] >= 0 ? map[g.a[old]] : 0;
       Bv[i] = g.b[old] >= 0 ? map[g.b[old]] : 0;
     });
@@ -368,7 +400,7 @@
     for (let i = 0; i < op.length; i++) counts[OP_NAME[op[i]]] = (counts[OP_NAME[op[i]]] || 0) + 1;
     const remap = o => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, map[v]]));
     return {
-      op, A, B: Bv, first, size: op.length, counts,
+      op, A, B: Bv, first, size: op.length, counts, mod, fb, modNames: g.modNames.slice(),
       flipflops: g.regs.filter(r => live[r.q]).length,
       inputs: remap(g.inputs), outputs: remap(g.outputs),
     };
