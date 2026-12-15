@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>TrikiWeb</title>
-<meta name="claude:search" content="TrikiWeb is a Web Bluetooth dashboard for a small BLE motion controller. Connect it (or use the built-in demo) to see a 3D orientation cube, accelerometer and gyro graphs, gesture events, and mini tools: spirit level, tilt maze, spin meter, throw height meter, dice, reflex test and a CSV recorder. Dark UI with tabs.">
+<meta name="claude:search" content="TrikiWeb is a Web Bluetooth dashboard for a small BLE motion controller. Connect it (or use the built-in demo) to see a 3D orientation cube, accelerometer and gyro graphs, gesture events, and mini tools: spirit level, tilt maze, spin meter, throw height meter, dice, reflex test, classic games (Breakout, Pong, Snake, Flappy) and a CSV recorder. Dark UI with tabs.">
 <style>
 :root{--bg:#0e1116;--card:#171c24;--fg:#e6edf3;--mut:#8b98a8;--acc:#2ee59d;--warn:#ffb020;--err:#ff5d6c;--line:#2a3340}
 *{box-sizing:border-box}
@@ -134,6 +134,18 @@ pre{margin:0;font:12px/1.5 ui-monospace,monospace;white-space:pre-wrap;color:#b8
     <div class="rf" id="rf">Kliknij, aby zacząć</div>
     <div class="kv" style="margin-top:10px"><b>Najlepszy wynik</b><span id="rfBest">–</span></div>
     <p class="mut">Gdy ekran zrobi się zielony: uderz/potrząśnij Triki lub wciśnij jego przycisk. W wyniku siedzi opóźnienie BLE (kilkadziesiąt ms).</p></div>
+</section>
+
+<!-- GRY -->
+<section class="panel" id="p-games" data-title="Gry">
+  <div class="card">
+    <div class="btns" id="gSel" style="margin-bottom:8px"></div>
+    <canvas id="cGame" width="400" height="500" style="max-width:420px;margin:auto;touch-action:none"></canvas>
+    <div class="mut" id="gInfo" style="text-align:center;margin-top:6px">–</div>
+    <div class="btns" style="justify-content:center;margin-top:8px"><button id="gStart" class="pri">Nowa gra</button><button id="gYaw">Zeruj yaw</button><button id="gInv">Odwróć oś</button></div>
+    <div class="tc"></div>
+    <p class="mut" id="gHelp"></p>
+  </div>
 </section>
 
 <!-- LOGGER -->
@@ -373,7 +385,8 @@ function setConnUI(){
 }
 $('#bConn').onclick=connect;$('#bRe').onclick=reconnect;$('#bDemo').onclick=startDemo;$('#bDisc').onclick=disconnect;
 if(!navigator.bluetooth){const w=$('#warn');w.hidden=false;w.textContent='Ta przeglądarka nie ma Web Bluetooth (potrzebny Chrome/Edge na Android lub desktop; iOS: np. Bluefy). Tryb Demo działa.'}
-$('#bYaw').onclick=()=>{const y=yawOf(qmul(S.yawOff,S.q));S.yawOff=qmul([Math.cos(-y/2),0,0,Math.sin(-y/2)],S.yawOff)};
+function zeroYaw(){const y=yawOf(qmul(S.yawOff,S.q));S.yawOff=qmul([Math.cos(-y/2),0,0,Math.sin(-y/2)],S.yawOff)}
+$('#bYaw').onclick=zeroYaw;
 $('#bCal').onclick=()=>{S.cal={sum:[0,0,0],n:0};toast('Kalibruję… nie ruszaj')};
 
 /* statystyki */
@@ -496,6 +509,122 @@ function rfHit(d){
 }
 $('#rf').onclick=()=>{if(RF.st==='idle')rfStart()};
 ['tap','impact','shake','button'].forEach(t=>on(t,d=>{if(active==='reflex')rfHit(d)}));
+/* ---------- gry ---------- */
+const GW=400,GH=500,GM={cur:'breakout',g:null,last:0,mx:null,kp:0,keys:{},inv:false};
+const gp=()=>{ // pozycja paddle -1..1
+  if(S.connected){const y=yawOf(qmul(S.yawOff,S.q))*R2D;return clamp((GM.inv?1:-1)*y/60,-1,1)}
+  return GM.mx!==null?GM.mx:GM.kp};
+function mkBreakout(){
+  const s={lives:3,score:0,lvl:1,over:false,stuck:true,pw:72,px:0,br:[],ball:{x:0,y:0,vx:0,vy:0}};
+  const cols=['#ff5d6c','#ffb020','#f5e663','#2ee59d','#5aa9ff'];
+  const bricks=()=>{s.br=[];const n=8,w=(GW-20)/n;for(let r=0;r<5;r++)for(let c=0;c<n;c++)s.br.push({x:10+c*w,y:50+r*20,w:w-3,h:16,col:cols[r],alive:true})};
+  s.reset=()=>{s.lives=3;s.score=0;s.lvl=1;s.over=false;bricks();s.stuck=true};
+  s.action=()=>{if(s.over){s.reset();return}
+    if(s.stuck){s.stuck=false;const sp=260+s.lvl*25,a=(-90+Math.random()*40-20)*D2R;s.ball.vx=Math.cos(a)*sp;s.ball.vy=Math.sin(a)*sp}};
+  s.update=dt=>{
+    s.px=(gp()+1)/2*(GW-s.pw);const b=s.ball,py=GH-30;
+    if(s.stuck){b.x=s.px+s.pw/2;b.y=py-7;return}
+    if(s.over)return;
+    b.x+=b.vx*dt;b.y+=b.vy*dt;
+    if(b.x<6){b.x=6;b.vx=Math.abs(b.vx)}if(b.x>GW-6){b.x=GW-6;b.vx=-Math.abs(b.vx)}if(b.y<6){b.y=6;b.vy=Math.abs(b.vy)}
+    if(b.vy>0&&b.y+6>=py&&b.y-6<=py+10&&b.x>=s.px-6&&b.x<=s.px+s.pw+6){
+      const rel=clamp((b.x-(s.px+s.pw/2))/(s.pw/2),-1,1),sp=Math.min(700,Math.hypot(b.vx,b.vy)*1.01),a=(-90+rel*60)*D2R;
+      b.vx=Math.cos(a)*sp;b.vy=Math.sin(a)*sp;b.y=py-6}
+    for(const k of s.br){if(!k.alive)continue;const cx=clamp(b.x,k.x,k.x+k.w),cy=clamp(b.y,k.y,k.y+k.h),dx=b.x-cx,dy=b.y-cy;
+      if(dx*dx+dy*dy<36){k.alive=false;s.score+=10;
+        if(Math.abs(dx)>Math.abs(dy))b.vx=dx>0?Math.abs(b.vx):-Math.abs(b.vx);else b.vy=dy>0?Math.abs(b.vy):-Math.abs(b.vy);break}}
+    if(!s.br.some(k=>k.alive)){s.lvl++;bricks();s.stuck=true}
+    if(b.y>GH+10){s.lives--;if(s.lives<=0)s.over=true;else s.stuck=true}
+  };
+  s.draw=c=>{s.br.forEach(k=>{if(k.alive){c.fillStyle=k.col;c.fillRect(k.x,k.y,k.w,k.h)}});
+    c.fillStyle='#e6edf3';c.fillRect(s.px,GH-30,s.pw,10);c.beginPath();c.arc(s.ball.x,s.ball.y,6,0,7);c.fill();
+    if(s.over){c.font='bold 32px sans-serif';c.textAlign='center';c.fillText('KONIEC',GW/2,GH/2);c.textAlign='left'}};
+  s.info=()=>`Wynik ${s.score} · życia ${s.lives} · poziom ${s.lvl}`+(s.over?' · KONIEC (przycisk = od nowa)':s.stuck?' · przycisk/uderzenie = start piłki':'');
+  return s}
+function mkPong(){
+  const s={p:0,a:0,pp:0,ap:0,over:false,serve:true,pw:80,ball:{x:GW/2,y:GH/2,vx:0,vy:0}};
+  s.reset=()=>{s.p=0;s.a=0;s.over=false;s.serve=true;s.ball={x:GW/2,y:GH/2,vx:0,vy:0}};
+  s.action=()=>{if(s.over){s.reset();return}if(s.serve){s.ball={x:GW/2,y:GH/2,vx:Math.random()*160-80,vy:280};s.serve=false}};
+  const bounce=(b,rel,dir)=>{const sp=Math.min(650,Math.hypot(b.vx,b.vy)*1.05),a=clamp(rel,-1,1)*55*D2R;b.vx=sp*Math.sin(a);b.vy=dir*sp*Math.cos(a)};
+  s.update=dt=>{
+    s.pp=(gp()+1)/2*(GW-s.pw);const b=s.ball;
+    s.ap=clamp(s.ap+clamp(b.x-s.pw/2-s.ap,-230*dt,230*dt),0,GW-s.pw);
+    if(s.serve||s.over)return;
+    b.x+=b.vx*dt;b.y+=b.vy*dt;
+    if(b.x<6){b.x=6;b.vx=Math.abs(b.vx)}if(b.x>GW-6){b.x=GW-6;b.vx=-Math.abs(b.vx)}
+    if(b.vy>0&&b.y+6>=GH-24&&b.y<GH-10&&b.x>s.pp-6&&b.x<s.pp+s.pw+6){bounce(b,(b.x-(s.pp+s.pw/2))/(s.pw/2),-1);b.y=GH-30}
+    if(b.vy<0&&b.y-6<=24&&b.y>10&&b.x>s.ap-6&&b.x<s.ap+s.pw+6){bounce(b,(b.x-(s.ap+s.pw/2))/(s.pw/2),1);b.y=30}
+    if(b.y>GH+10||b.y<-10){if(b.y<0)s.p++;else s.a++;s.serve=true;b.x=GW/2;b.y=GH/2;b.vx=b.vy=0;if(s.p>=5||s.a>=5)s.over=true}
+  };
+  s.draw=c=>{c.setLineDash([8,8]);c.strokeStyle='#2a3340';c.beginPath();c.moveTo(0,GH/2);c.lineTo(GW,GH/2);c.stroke();c.setLineDash([]);
+    c.fillStyle='#ff5d6c';c.fillRect(s.ap,14,s.pw,10);c.fillStyle='#e6edf3';c.fillRect(s.pp,GH-24,s.pw,10);
+    c.beginPath();c.arc(s.ball.x,s.ball.y,6,0,7);c.fill();
+    if(s.over){c.font='bold 30px sans-serif';c.textAlign='center';c.fillText(s.p>s.a?'WYGRAŁEŚ!':'PRZEGRAŁEŚ',GW/2,GH/2-20);c.textAlign='left'}};
+  s.info=()=>`Ty ${s.p} : ${s.a} AI (do 5)`+(s.over?' · przycisk = od nowa':s.serve?' · przycisk/uderzenie = serwis':'');
+  return s}
+function mkSnake(){
+  const C=20,cols=20,rows=25,s={sn:[],dir:[1,0],nd:[1,0],food:[0,0],acc:0,score:0,over:false};
+  const food=()=>{do{s.food=[Math.random()*cols|0,Math.random()*rows|0]}while(s.sn.some(p=>p[0]===s.food[0]&&p[1]===s.food[1]))};
+  s.reset=()=>{s.sn=[[10,12],[9,12],[8,12]];s.dir=[1,0];s.nd=[1,0];s.score=0;s.over=false;s.acc=0;food()};
+  s.action=()=>{if(s.over)s.reset()};
+  const want=d=>{if(d[0]!==-s.dir[0]||d[1]!==-s.dir[1])s.nd=d};
+  s.update=dt=>{
+    if(s.over)return;
+    const[tx,ty]=tilt();if(Math.max(Math.abs(tx),Math.abs(ty))>0.3)want(Math.abs(tx)>Math.abs(ty)?[Math.sign(tx),0]:[0,Math.sign(ty)]);
+    const k=GM.keys;if(k.ArrowLeft)want([-1,0]);if(k.ArrowRight)want([1,0]);if(k.ArrowUp)want([0,-1]);if(k.ArrowDown)want([0,1]);
+    s.acc+=dt;const step=Math.max(0.07,0.15-s.score*0.003);
+    while(s.acc>=step&&!s.over){s.acc-=step;s.dir=s.nd;const h=[s.sn[0][0]+s.dir[0],s.sn[0][1]+s.dir[1]];
+      if(h[0]<0||h[1]<0||h[0]>=cols||h[1]>=rows||s.sn.some(p=>p[0]===h[0]&&p[1]===h[1])){s.over=true;break}
+      s.sn.unshift(h);if(h[0]===s.food[0]&&h[1]===s.food[1]){s.score++;food()}else s.sn.pop()}
+  };
+  s.draw=c=>{c.fillStyle='#ff5d6c';c.fillRect(s.food[0]*C+2,s.food[1]*C+2,C-4,C-4);
+    s.sn.forEach((p,i)=>{c.fillStyle=i?'#2ee59d':'#b8ffe0';c.fillRect(p[0]*C+1,p[1]*C+1,C-2,C-2)});
+    if(s.over){c.fillStyle='#e6edf3';c.font='bold 32px sans-serif';c.textAlign='center';c.fillText('KONIEC',GW/2,GH/2);c.textAlign='left'}};
+  s.info=()=>'Wynik '+s.score+(s.over?' · przycisk = od nowa':'');
+  return s}
+function mkFlappy(){
+  const s={y:250,vy:0,pipes:[],t:0,score:0,over:false,started:false,bob:0};
+  s.reset=()=>{s.y=250;s.vy=0;s.pipes=[];s.t=0.8;s.score=0;s.over=false;s.started=false};
+  s.action=()=>{if(s.over){s.reset();return}s.started=true;s.vy=-300};
+  s.update=dt=>{
+    if(!s.started){s.bob+=dt;s.y=250+Math.sin(s.bob*4)*8;return}
+    if(s.over)return;
+    s.vy+=900*dt;s.y+=s.vy*dt;s.t-=dt;
+    if(s.t<=0){s.t=1.6;s.pipes.push({x:GW+20,gy:100+Math.random()*(GH-340),passed:false})}
+    s.pipes.forEach(p=>p.x-=140*dt);s.pipes=s.pipes.filter(p=>p.x>-60);
+    for(const p of s.pipes){if(112>p.x&&88<p.x+50&&(s.y-12<p.gy||s.y+12>p.gy+140))s.over=true;
+      if(!p.passed&&p.x+50<100){p.passed=true;s.score++}}
+    if(s.y>GH-12||s.y<0)s.over=true;
+  };
+  s.draw=c=>{c.fillStyle='#2ee59d';s.pipes.forEach(p=>{c.fillRect(p.x,0,50,p.gy);c.fillRect(p.x,p.gy+140,50,GH)});
+    c.fillStyle='#ffb020';c.beginPath();c.arc(100,s.y,12,0,7);c.fill();
+    c.fillStyle='#e6edf3';c.font='bold 36px sans-serif';c.textAlign='center';c.fillText(String(s.score),GW/2,50);
+    if(s.over)c.fillText('KONIEC',GW/2,GH/2);c.textAlign='left'};
+  s.info=()=>'Wynik '+s.score+(s.over?' · przycisk = od nowa':!s.started?' · przycisk/uderzenie = start':'');
+  return s}
+const GAMES={
+  breakout:{n:'Breakout',mk:mkBreakout,h:'Paddle sterujesz OBROTEM Triki wokół osi pionowej (yaw, ±60° = cała szerokość). Ustaw Triki prosto i kliknij „Zeruj yaw”; jeśli idzie w złą stronę – „Odwróć oś”. Start piłki: przycisk, uderzenie lub klik. Demo/desktop: mysz albo strzałki.'},
+  pong:{n:'Pong',mk:mkPong,h:'Ten sam obrót co w Breakoucie. Gra do 5 punktów z AI. Serwis: przycisk/uderzenie/klik.'},
+  snake:{n:'Snake',mk:mkSnake,h:'Sterowanie przechyłem (jak w labiryncie – użyj „Zeruj poziom” i „Obróć 90°”). Demo: pad albo strzałki.'},
+  flappy:{n:'Flappy',mk:mkFlappy,h:'Skok: przycisk Triki, uderzenie (>3 g), potrząśnięcie, spacja lub klik w planszę.'}};
+function selGame(k){GM.cur=k;GM.g=GAMES[k].mk();GM.g.reset();setT('#gHelp',GAMES[k].h);$$('#gSel button').forEach(b=>b.classList.toggle('pri',b.dataset.k===k))}
+Object.keys(GAMES).forEach(k=>{const b=document.createElement('button');b.textContent=GAMES[k].n;b.dataset.k=k;b.onclick=()=>selGame(k);$('#gSel').appendChild(b)});
+selGame('breakout');
+$('#gStart').onclick=()=>GM.g.reset();$('#gYaw').onclick=zeroYaw;$('#gInv').onclick=()=>{GM.inv=!GM.inv;toast(GM.inv?'Oś odwrócona':'Oś normalna')};
+const gcv=$('#cGame');
+gcv.onpointerdown=()=>GM.g.action();
+gcv.onpointermove=e=>{const r=gcv.getBoundingClientRect();GM.mx=clamp(((e.clientX-r.left)/r.width)*2-1,-1,1)};
+gcv.onpointerleave=e=>{if(e.pointerType==='mouse')GM.mx=null};
+window.addEventListener('keydown',e=>{GM.keys[e.key]=true;
+  if(active==='games'&&[' ','ArrowLeft','ArrowRight','ArrowUp','ArrowDown'].includes(e.key)){e.preventDefault();if(e.key===' ')GM.g.action()}});
+window.addEventListener('keyup',e=>{delete GM.keys[e.key]});
+['tap','impact','shake','button'].forEach(t=>on(t,()=>{if(active==='games')GM.g.action()}));
+function drawGame(now){
+  const dt=Math.min(0.033,(now-GM.last)/1000||0.016);GM.last=now;
+  GM.kp=clamp(GM.kp+((GM.keys.ArrowRight?1:0)-(GM.keys.ArrowLeft?1:0))*dt*1.8,-1,1);
+  GM.g.update(dt);
+  const c=gcv.getContext('2d');c.fillStyle='#10141b';c.fillRect(0,0,GW,GH);GM.g.draw(c);setT('#gInfo',GM.g.info());
+}
 /* rejestrator */
 $('#lgStart').onclick=()=>{S.log=[];S.logT=S.t;S.logging=true};
 $('#lgStop').onclick=()=>{S.logging=false};
@@ -544,12 +673,13 @@ function frame(now){
   else if(active==='level')drawLevel();
   else if(active==='maze')drawMaze(now);
   else if(active==='spin')drawSpin();
+  else if(active==='games')drawGame(now);
   else if(active==='log'){setT('#lgState',S.logging?'● nagrywanie':'stop');setT('#lgN',String(S.log.length));setT('#lgDur',(S.log.length*S.dt).toFixed(1)+' s')}
   else if(active==='tools'&&S.rawDirty){S.rawDirty=false;$('#rawOut').textContent=S.raw.join('\n')||'–'}
-  if(active!=='maze')MZ.last=now;
+  if(active!=='maze')MZ.last=now;if(active!=='games')GM.last=now;
 }
 showDie(1);requestAnimationFrame(frame);
-window.__triki={S,sample,onNotify,madgwick,qrot,tilt,demoFrame,startDemo,stopDemo};
+window.__triki={GM,GAMES,selGame,S,sample,onNotify,madgwick,qrot,tilt,demoFrame,startDemo,stopDemo};
 </script>
 </body>
 </html>
