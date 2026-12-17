@@ -153,16 +153,47 @@ function parseLRC(txt){
   const out = [];
   for (const raw of txt.split(/\r?\n/)){
     const m = raw.match(/^\s*\[(\d+):(\d+(?:\.\d+)?)\]\s*(.*)$/);
-    if (m){ if (m[3].trim()) out.push({ t: +m[1]*60 + +m[2], text: m[3].trim() }); }
-    else if (raw.trim()) out.push({ t: null, text: raw.trim() });
+    if (m){
+      const t = +m[1]*60 + +m[2], body = m[3].trim();
+      if (!body){ out.endMark = t; continue; }
+      out.push(Object.assign({ t }, parseWords(body)));
+    }
+    else if (raw.trim()) out.push(Object.assign({ t: null }, parseWords(raw.trim())));
   }
   let prev = null;
   for (const l of out){ if (l.t == null) l.t = prev == null ? 2 : prev + 2.6; prev = l.t; }
   out.sort((a,b) => a.t - b.t);
   return out;
 }
+/* enhanced LRC: "<03:07.36>You <03:07.54>don't ..." gives each word its own time */
+function parseWords(body){
+  const re = /<(\d+):(\d+(?:\.\d+)?)>/g;
+  if (!re.test(body)) return { text: body };
+  re.lastIndex = 0;
+  const words = []; let text = "", m, last = 0, pend = null;
+  while ((m = re.exec(body))){
+    text += body.slice(last, m.index); last = re.lastIndex;
+    if (pend) pend.b = text.length;
+    pend = { t: +m[1]*60 + +m[2], a: text.length };
+    words.push(pend);
+  }
+  text += body.slice(last); if (pend) pend.b = text.length;
+  // trim leading/trailing whitespace while keeping offsets right
+  const lead = text.length - text.trimStart().length;
+  text = text.trim();
+  const ws = words.map(w => ({ t: w.t, a: Math.max(0, w.a - lead), b: Math.min(text.length, w.b - lead) })).filter(w => w.b > w.a);
+  return { text, words: ws.length ? ws : undefined };
+}
 const fmtT = t => { t = Math.max(0,t); const m = Math.floor(t/60), s = t - m*60; return String(m).padStart(2,"0")+":"+s.toFixed(2).padStart(5,"0"); };
-const toLRC = lines => lines.map(l => `[${fmtT(l.t)}] ${l.text}`).join("\n");
+function toLRC(lines){
+  const body = lines.map(l => {
+    if (!l.words) return `[${fmtT(l.t)}] ${l.text}`;
+    let out = l.text.slice(0, l.words[0].a), pos = l.words[0].a;
+    l.words.forEach(w => { out += l.text.slice(pos, w.a) + `<${fmtT(w.t)}>` + l.text.slice(w.a, w.b); pos = w.b; });
+    return `[${fmtT(l.t)}] ${out}${l.text.slice(pos)}`;
+  }).join("\n");
+  return lines.endMark != null ? body + `\n[${fmtT(lines.endMark)}]` : body;
+}
 
 /* ---------- document model ---------- */
 let lyrics = [], doc = [], term = [];
@@ -186,14 +217,32 @@ function build(){
     const gap = Math.max(next - ly.t, 0.25);
     let tpl = L.tpl[order[i % order.length]];
     const isCmt = tpl.trim().startsWith(L.cmt);
-    const text = isCmt ? ly.text : ly.text.replace(/\\/g,"\\\\").replace(/"/g,'\\"');
+    const esc = x => isCmt ? x : x.replace(/\\/g,"\\\\").replace(/"/g,'\\"');
     const k = tpl.indexOf("{L}");
+    const a = ind.length + k;
+    let text = "", words = null;
+    if (ly.words){
+      // escape piecewise so word offsets stay right
+      words = []; let pos = 0;
+      ly.words.forEach((w, wi) => {
+        text += esc(ly.text.slice(pos, w.a));
+        const wa = a + text.length; text += esc(ly.text.slice(w.a, w.b)); pos = w.b;
+        words.push({ t: w.t, a: wa, b: a + text.length });
+      });
+      text += esc(ly.text.slice(pos));
+      words.forEach((w, wi) => {
+        const nx = words[wi+1] ? words[wi+1].t : w.t + 1;
+        w.d = Math.max(0.06, Math.min(nx - w.t, 0.1 + 0.075*(w.b - w.a)));
+      });
+    } else text = esc(ly.text);
     const str = ind + tpl.slice(0,k) + text + tpl.slice(k+3);
-    const a = ind.length + k, b = a + text.length;
-    doc.push({ str, pre: ind.length, lyr: [a,b], t: ly.t, dur: Math.min(Math.max(gap*0.82, 0.3), 6), lyric: i, gap });
-    term.push({ text: ly.text, t: ly.t + Math.min(Math.max(gap*0.82, 0.3), 6) });
+    const b = a + text.length;
+    const preDur = words ? Math.min(0.3, Math.max(0.12, (words[0].t - (i ? lyrics[i-1].t : ly.t - 1)) * 0.3)) : 0;
+    const dur = words ? (words[words.length-1].t + words[words.length-1].d + 0.15) - (ly.t - preDur) : Math.min(Math.max(gap*0.82, 0.3), 6);
+    doc.push({ str, pre: ind.length, lyr: [a,b], t: ly.t - preDur, dur, lyric: i, gap, words, preDur });
+    term.push({ text: ly.text, t: ly.t - preDur + dur });
   });
-  const last = lyrics.length ? lyrics[lyrics.length-1].t + Math.max(doc[doc.length-1].gap || 3, 1.6) : t0 + 3;
+  const last = lyrics.endMark != null ? lyrics.endMark : lyrics.length ? lyrics[lyrics.length-1].t + Math.max(doc[doc.length-1].gap || 3, 1.6) : t0 + 3;
   let ft = last;
   for (const [lvl, s] of L.foot){ doc.push({ str: ind.repeat(lvl)+s, pre: ind.length*lvl, lyr:[0,0], t: ft, dur: Math.max(s.length*0.035, 0.05) }); ft += Math.max(s.length*0.035, 0.05) + 0.05; }
   docEnd = ft;
@@ -210,6 +259,18 @@ function reveal(d, now){
   const p = Math.min((now - d.t) / d.dur, 1), n = d.str.length;
   if (d.lyric == null) return Math.round(p*n);
   const [a,b] = d.lyr, pre = a - d.pre;
+  if (d.words){
+    const w0 = d.words[0];
+    if (now < w0.t) return d.pre + Math.round(pre * Math.min(1, (now - d.t) / Math.max(d.preDur, 0.01)));
+    let k = a;
+    for (const w of d.words){
+      if (now < w.t) break;
+      k = w.a + Math.round((w.b - w.a) * Math.min(1, (now - w.t) / w.d));
+    }
+    const lw = d.words[d.words.length-1], tailT = lw.t + lw.d;
+    if (now >= tailT) k = b + Math.round((n - b) * Math.min(1, (now - tailT) / 0.15));
+    return k;
+  }
   const P1 = 0.14, P2 = 0.92;
   if (p < P1) return d.pre + Math.round(pre * p/P1);
   if (p < P2) return a + Math.round((b-a) * (p-P1)/(P2-P1));
@@ -314,15 +375,30 @@ function seek(t){ t = Math.max(0, t); if (haveFile) audio.currentTime = t; else 
 let bass = 0, scrollY = 0, lastFrame = performance.now(), firstFrame = true;
 function hexA(hex, a){ const n = parseInt(hex.slice(1),16); return `rgba(${n>>16},${(n>>8)&255},${n&255},${a})`; }
 
+let offline = false;
 function frame(ts){
   const dt = Math.min((ts - lastFrame)/1000, 0.1); lastFrame = ts;
   if (!haveFile && demoPlaying){ demoT += dt; if (demoT > docEnd + 2) demoPlaying = false; }
+  if (!offline){
+    const t = now();
+    draw(t, dt, null);
+    $("clock").textContent = `${Math.floor(t/60)}:${(t%60).toFixed(1).padStart(4,"0")}`;
+    if (!seeking) $("seek").value = t;
+    $("play").textContent = playing() ? "⏸ Pauza" : "▶ Odtwórz";
+    if (rec && t >= recEnd) stopRec();
+  }
+  requestAnimationFrame(frame);
+}
+/* offline rendering hook: draw the frame for time t with a given bass level (0..1) */
+window.renderAt = (t, dt, e) => { offline = true; draw(t, dt, e); };
+function draw(t, dt, eForced){
   if (layoutDirty) layout();
-  const t = now(), acc = S.acc, L = LANGS[S.lang], clean = S.clean, g = geo;
+  const acc = S.acc, L = LANGS[S.lang], clean = S.clean, g = geo;
 
   // bass energy
   let e = 0;
-  if (analyser && playing()){ analyser.getByteFrequencyData(fbins); let s = 0; for (let i=1;i<7;i++) s += fbins[i]; e = Math.max(0, (s/6/255 - 0.45)/0.55); }
+  if (eForced != null) e = eForced;
+  else if (analyser && playing()){ analyser.getByteFrequencyData(fbins); let s = 0; for (let i=1;i<7;i++) s += fbins[i]; e = Math.max(0, (s/6/255 - 0.45)/0.55); }
   bass += (e - bass) * (1 - Math.exp(-dt * (e > bass ? 30 : 6)));
   const fx = S.fx ? 1 : 0;
 
@@ -438,13 +514,13 @@ function frame(ts){
     }
     ctx.globalAlpha = 1;
     if (k === cursorRow && cur >= 0){
-      const blink = playing() && reveal(doc[cur], t) < doc[cur].str.length ? 1 : (Math.floor(performance.now()/530) % 2 ? 1 : 0);
+      const blink = (offline || playing()) && reveal(doc[cur], t) < doc[cur].str.length ? 1 : (Math.floor((offline ? t*1000 : performance.now())/530) % 2 ? 1 : 0);
       if (blink){ ctx.save(); ctx.shadowColor = acc; ctx.shadowBlur = clean ? 16 : 0; ctx.fillStyle = acc; ctx.fillRect(g.tx + cursorCol*CW + gx, y + LH*0.12, Math.max(3, CW*0.12), LH*0.76); ctx.restore(); }
     }
   });
   if (cur < 0){
     const y0 = clean ? top + 0 - scrollY : top;
-    ctx.fillStyle = acc; if (Math.floor(performance.now()/530) % 2) ctx.fillRect(g.tx, y0 + LH*0.12, Math.max(3,CW*0.12), LH*0.76);
+    ctx.fillStyle = acc; if (Math.floor((offline ? t*1000 : performance.now())/530) % 2) ctx.fillRect(g.tx, y0 + LH*0.12, Math.max(3,CW*0.12), LH*0.76);
     if (!clean){ ctx.fillStyle = "#4d4766"; ctx.textAlign="right"; ctx.fillText("1", g.x + g.gut - CW*0.6, top + LH*0.72); ctx.textAlign="left"; }
   }
   ctx.restore();
@@ -499,11 +575,6 @@ function frame(ts){
     ctx.fillStyle = vg; ctx.fillRect(0,0,W,H);
   }
 
-  $("clock").textContent = `${Math.floor(t/60)}:${(t%60).toFixed(1).padStart(4,"0")}`;
-  if (!seeking) $("seek").value = t;
-  $("play").textContent = playing() ? "⏸ Pauza" : "▶ Odtwórz";
-  if (rec && t >= recEnd) stopRec();
-  requestAnimationFrame(frame);
 }
 function roundRect(x,y,w,h,r){ ctx.beginPath(); ctx.moveTo(x+r,y); ctx.arcTo(x+w,y,x+w,y+h,r); ctx.arcTo(x+w,y+h,x,y+h,r); ctx.arcTo(x,y+h,x,y,r); ctx.arcTo(x,y,x+w,y,r); ctx.closePath(); }
 function mix(a, b, k){ const p = s => [1,3,5].map(i => parseInt(s.substr(i,2),16)); const A = p(a), B = p(b); return `rgb(${A.map((v,i)=>Math.round(v+(B[i]-v)*k)).join(",")})`; }
@@ -543,7 +614,7 @@ $("toStart").onclick = () => seek(Math.max(0, (lyrics[0]?.t ?? 0) - 3));
 $("seek").addEventListener("input", e => { seeking = true; seek(+e.target.value); });
 $("seek").addEventListener("change", () => { seeking = false; });
 
-function shift(dv){ lyrics.forEach(l => l.t = Math.max(0, l.t + dv)); S.lrc = toLRC(lyrics); $("lrc").value = S.lrc; save(); build(); }
+function shift(dv){ lyrics.forEach(l => { l.t = Math.max(0, l.t + dv); if (l.words) l.words.forEach(w => w.t = Math.max(0, w.t + dv)); }); if (lyrics.endMark != null) lyrics.endMark += dv; S.lrc = toLRC(lyrics); $("lrc").value = S.lrc; save(); build(); }
 $("shiftM").onclick = () => shift(-0.1);
 $("shiftP").onclick = () => shift(0.1);
 
@@ -564,7 +635,7 @@ function tapStart(){
 }
 function tapHit(){
   if (!tap || tap.i >= tap.lines.length) return;
-  tap.lines[tap.i].t = now(); tap.i++;
+  tap.lines[tap.i].t = now(); delete tap.lines[tap.i].words; tap.i++;
   if (tap.i >= tap.lines.length) tapEnd(); else tapUI();
 }
 function tapUndo(){ if (tap && tap.i > 0){ tap.i--; tapUI(); } }
