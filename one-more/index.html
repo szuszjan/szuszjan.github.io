@@ -91,7 +91,8 @@ textarea{width:100%;min-height:170px;font:12.5px/1.5 "JetBrains Mono",monospace;
     </div>
     <div class="row" style="margin-top:8px">
       <button id="reshuffle">🎲 Inny kod</button>
-      <label style="margin:0;display:flex;gap:6px;align-items:center"><input type="checkbox" id="fx" checked> efekty basu</label>
+      <label style="margin:0;display:flex;gap:6px;align-items:center"><input type="checkbox" id="fx" checked> efekty</label>
+      <label style="margin:0;display:flex;gap:6px;align-items:center"><input type="checkbox" id="clean" checked> czysty kod</label>
     </div>
   </fieldset>
 
@@ -118,7 +119,7 @@ const cv = $("cv"), ctx = cv.getContext("2d"), audio = $("audio");
 const DEFAULT_LRC = `[00:02.00] you don't need them,
 [00:04.60] there's no reason`;
 
-const S = Object.assign({ lrc: DEFAULT_LRC, lang: "js", fmt: "v", acc: "#ff5fb8", seed: 0, fx: true },
+const S = Object.assign({ lrc: DEFAULT_LRC, lang: "js", fmt: "v", clean: true, acc: "#ff5fb8", seed: 0, fx: true },
   JSON.parse(localStorage.getItem("oneMoreEdit") || "{}"));
 function save(){ localStorage.setItem("oneMoreEdit", JSON.stringify(S)); }
 
@@ -254,7 +255,8 @@ let W, H, FS, CW, LH, cols, layoutDirty = true, rows = [];
 const FMT = { v:[1080,1920], h:[1920,1080], s:[1080,1080] };
 function setFormat(){
   [W,H] = FMT[S.fmt]; cv.width = W; cv.height = H;
-  FS = S.fmt === "h" ? 34 : 38;
+  FS = S.clean ? (S.fmt === "h" ? 50 : 54) : (S.fmt === "h" ? 34 : 38);
+  firstFrame = true;
   layoutDirty = true;
 }
 const geo = {};
@@ -268,6 +270,10 @@ function layout(){
   geo.edY = geo.y + geo.bar + geo.tab; geo.edH = geo.h - geo.bar - geo.tab - geo.status - geo.termH;
   geo.gut = Math.round(CW*4.2);
   geo.tx = geo.x + geo.gut + CW*1.2;
+  if (S.clean){
+    const cm = S.fmt === "h" ? 160 : 80;
+    Object.assign(geo, { x: cm, y: 0, w: W - 2*cm, h: H, bar: 0, tab: 0, status: 0, termH: 0, edY: 0, edH: H, gut: 0, tx: cm });
+  }
   cols = Math.max(12, Math.floor((geo.x + geo.w - geo.tx - CW) / CW));
   rows = [];
   doc.forEach((d, li) => {
@@ -305,14 +311,14 @@ function pause(){ if (haveFile) audio.pause(); demoPlaying = false; }
 function seek(t){ t = Math.max(0, t); if (haveFile) audio.currentTime = t; else demoT = t; }
 
 /* ---------- render ---------- */
-let bass = 0, scrollY = 0, lastFrame = performance.now();
+let bass = 0, scrollY = 0, lastFrame = performance.now(), firstFrame = true;
 function hexA(hex, a){ const n = parseInt(hex.slice(1),16); return `rgba(${n>>16},${(n>>8)&255},${n&255},${a})`; }
 
 function frame(ts){
   const dt = Math.min((ts - lastFrame)/1000, 0.1); lastFrame = ts;
   if (!haveFile && demoPlaying){ demoT += dt; if (demoT > docEnd + 2) demoPlaying = false; }
   if (layoutDirty) layout();
-  const t = now(), acc = S.acc, L = LANGS[S.lang];
+  const t = now(), acc = S.acc, L = LANGS[S.lang], clean = S.clean, g = geo;
 
   // bass energy
   let e = 0;
@@ -323,45 +329,54 @@ function frame(ts){
   // current line + flash
   let cur = -1; for (let i=0;i<doc.length;i++) if (doc[i].t <= t) cur = i;
   let curLyric = -1; for (let i=0;i<lyrics.length;i++) if (lyrics[i].t <= t) curLyric = i;
-  const flash = curLyric >= 0 ? Math.exp(-(t - lyrics[curLyric].t) * 3.5) : 0;
+  const since = curLyric >= 0 ? t - lyrics[curLyric].t : 99;
+  const flash = Math.exp(-since * 3.5);
 
   // background
   ctx.setTransform(1,0,0,1,0,0);
-  const bg = ctx.createRadialGradient(W/2, H*0.45, 0, W/2, H*0.45, Math.max(W,H)*0.75);
-  bg.addColorStop(0, hexA(acc, 0.10 + 0.10*bass*fx + 0.05*flash));
-  bg.addColorStop(1, "#05040a");
-  ctx.fillStyle = bg; ctx.fillRect(0,0,W,H);
+  if (clean){
+    ctx.fillStyle = "#040308"; ctx.fillRect(0,0,W,H);
+    const bg = ctx.createRadialGradient(W/2, H/2, 0, W/2, H/2, Math.max(W,H)*0.6);
+    bg.addColorStop(0, hexA(acc, fx*(0.05 + 0.13*bass + 0.08*flash)));
+    bg.addColorStop(1, hexA(acc, 0));
+    ctx.fillStyle = bg; ctx.fillRect(0,0,W,H);
+  } else {
+    const bg = ctx.createRadialGradient(W/2, H*0.45, 0, W/2, H*0.45, Math.max(W,H)*0.75);
+    bg.addColorStop(0, hexA(acc, 0.10 + 0.10*bass*fx + 0.05*flash));
+    bg.addColorStop(1, "#05040a");
+    ctx.fillStyle = bg; ctx.fillRect(0,0,W,H);
+  }
 
-  // camera pulse
-  const z = 1 + fx*(0.012*bass + 0.01*flash);
-  ctx.setTransform(z,0,0,z,(1-z)*W/2,(1-z)*H/2);
+  // camera: zoom punch on each new line + bass pulse, small shake
+  const punch = clean ? 0.045*flash*flash : 0.01*flash;
+  const z = 1 + fx*((clean ? 0.025 : 0.012)*bass + punch);
+  const sh = clean ? fx*(bass*bass*7 + flash*flash*10) : 0;
+  const sx = sh*Math.sin(t*61.3), sy = sh*Math.cos(t*47.9);
+  ctx.setTransform(z,0,0,z,(1-z)*W/2 + sx,(1-z)*H/2 + sy);
 
-  // window
-  const g = geo;
-  ctx.save();
-  ctx.shadowColor = hexA(acc, 0.35 + 0.4*bass*fx); ctx.shadowBlur = 50 + 60*bass*fx;
-  roundRect(g.x, g.y, g.w, g.h, 22); ctx.fillStyle = "#12101b"; ctx.fill();
-  ctx.restore();
-  ctx.save(); roundRect(g.x, g.y, g.w, g.h, 22); ctx.clip();
-
-  // title bar
-  ctx.fillStyle = "#1a1726"; ctx.fillRect(g.x, g.y, g.w, g.bar);
-  ["#ff5f57","#febc2e","#28c840"].forEach((c,i)=>{ ctx.fillStyle=c; ctx.beginPath(); ctx.arc(g.x+36+i*34, g.y+g.bar/2, 10, 0, 7); ctx.fill(); });
-  ctx.font = `400 ${Math.round(FS*0.62)}px "JetBrains Mono", monospace`; ctx.fillStyle = "#8a84a3"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
-  ctx.fillText(`${L.file} — love-project`, g.x + g.w/2, g.y + g.bar/2);
-  // tab
-  ctx.fillStyle = "#15131f"; ctx.fillRect(g.x, g.y+g.bar, g.w, g.tab);
-  ctx.fillStyle = "#12101b"; ctx.fillRect(g.x, g.y+g.bar, 330, g.tab);
-  ctx.fillStyle = acc; ctx.fillRect(g.x, g.y+g.bar, 330, 4);
-  ctx.textAlign = "left"; ctx.fillStyle = "#e9e4f7"; ctx.font = `400 ${Math.round(FS*0.66)}px "JetBrains Mono", monospace`;
-  ctx.fillText((cur >= 0 && t < docEnd ? "● " : "") + L.file, g.x+26, g.y+g.bar+g.tab/2+2);
+  if (!clean){
+    ctx.save();
+    ctx.shadowColor = hexA(acc, 0.35 + 0.4*bass*fx); ctx.shadowBlur = 50 + 60*bass*fx;
+    roundRect(g.x, g.y, g.w, g.h, 22); ctx.fillStyle = "#12101b"; ctx.fill();
+    ctx.restore();
+    ctx.save(); roundRect(g.x, g.y, g.w, g.h, 22); ctx.clip();
+    ctx.fillStyle = "#1a1726"; ctx.fillRect(g.x, g.y, g.w, g.bar);
+    ["#ff5f57","#febc2e","#28c840"].forEach((c,i)=>{ ctx.fillStyle=c; ctx.beginPath(); ctx.arc(g.x+36+i*34, g.y+g.bar/2, 10, 0, 7); ctx.fill(); });
+    ctx.font = `400 ${Math.round(FS*0.62)}px "JetBrains Mono", monospace`; ctx.fillStyle = "#8a84a3"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.fillText(`${L.file} — love-project`, g.x + g.w/2, g.y + g.bar/2);
+    ctx.fillStyle = "#15131f"; ctx.fillRect(g.x, g.y+g.bar, g.w, g.tab);
+    ctx.fillStyle = "#12101b"; ctx.fillRect(g.x, g.y+g.bar, 330, g.tab);
+    ctx.fillStyle = acc; ctx.fillRect(g.x, g.y+g.bar, 330, 4);
+    ctx.textAlign = "left"; ctx.fillStyle = "#e9e4f7"; ctx.font = `400 ${Math.round(FS*0.66)}px "JetBrains Mono", monospace`;
+    ctx.fillText((cur >= 0 && t < docEnd ? "● " : "") + L.file, g.x+26, g.y+g.bar+g.tab/2+2);
+  }
 
   // editor area
-  const top = g.edY + 18;
-  ctx.font = `400 ${FS}px "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace`;
+  const top = g.edY + (clean ? 0 : 18);
+  const FONT = w => `${w} ${FS}px "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace`;
+  ctx.font = FONT(400);
   ctx.textBaseline = "alphabetic";
 
-  // visible rows & cursor
   let cursorRow = 0, cursorCol = 0, visRows = [];
   rows.forEach((r, ri) => {
     const d = doc[r.li], n = reveal(d, t);
@@ -370,101 +385,120 @@ function frame(ts){
     visRows.push({ r, ri, n });
     if (r.li === cur && n >= r.st && (n <= r.en || r.en === d.str.length)) { cursorRow = visRows.length - 1; cursorCol = r.off + Math.min(n, r.en) - r.st; }
   });
-  const target = Math.max(0, (cursorRow + 1) * LH - g.edH * 0.62);
-  scrollY += (target - scrollY) * (1 - Math.exp(-dt * 7));
+  const target = clean ? (cursorRow + 0.5) * LH - g.edH * 0.5 : Math.max(0, (cursorRow + 1) * LH - g.edH * 0.62);
+  if (firstFrame){ scrollY = target; firstFrame = false; }
+  scrollY += (target - scrollY) * (1 - Math.exp(-dt * (clean ? 9 : 7)));
   if (Math.abs(target - scrollY) > g.edH) scrollY = target;
 
   ctx.save();
-  ctx.beginPath(); ctx.rect(g.x, g.edY, g.w, g.edH); ctx.clip();
-  // gutter
-  ctx.fillStyle = "#100e18"; ctx.fillRect(g.x, g.edY, g.gut, g.edH);
+  ctx.beginPath(); ctx.rect(clean ? -W : g.x, g.edY, clean ? 3*W : g.w, g.edH); ctx.clip();
+  if (!clean){ ctx.fillStyle = "#100e18"; ctx.fillRect(g.x, g.edY, g.gut, g.edH); }
   const curLi = cur;
+  // glitch: right after a new lyric line starts, the active line jitters sideways
+  const glitch = clean && fx && since < 0.16 ? (Math.sin(t*173) * 22 * (1 - since/0.16)) : 0;
   visRows.forEach((v, k) => {
     const y = top + k*LH - scrollY;
     if (y < g.edY - LH || y > g.edY + g.edH + LH) return;
-    const d = doc[v.r.li], base = y + LH*0.72;
-    if (v.r.li === curLi){
+    const d = doc[v.r.li], base = y + LH*0.72, active = v.r.li === curLi;
+    const fade = clean ? Math.max(0.16, 1 - Math.max(0, cursorRow - k) * 0.11) : 1;
+    const gx = active ? glitch : 0;
+    ctx.globalAlpha = fade;
+    if (active && !clean){
       ctx.fillStyle = hexA(acc, 0.07 + (d.lyric != null ? 0.12*flash*fx : 0));
       ctx.fillRect(g.x + g.gut, y, g.w - g.gut, LH);
     }
-    if (v.r.first){
-      ctx.fillStyle = v.r.li === curLi ? "#e9e4f7" : "#4d4766";
+    if (v.r.first && !clean){
+      ctx.fillStyle = active ? "#e9e4f7" : "#4d4766";
       ctx.textAlign = "right"; ctx.fillText(String(v.r.li + 1), g.x + g.gut - CW*0.6, base); ctx.textAlign = "left";
     }
-    // draw runs
     const end = Math.min(v.n, v.r.en);
     let i = v.r.st;
     while (i < end){
       const c = d.col[i]; let j = i + 1; while (j < end && d.col[j] === c) j++;
-      const x = g.tx + (v.r.off + i - v.r.st) * CW, txt = d.str.slice(i, j);
+      const x = g.tx + (v.r.off + i - v.r.st) * CW + gx, txt = d.str.slice(i, j);
       if (c === "LYR"){
-        const active = v.r.li === curLi;
         ctx.save();
-        ctx.shadowColor = acc; ctx.shadowBlur = active ? 18 + 30*bass*fx + 20*flash : 8;
+        ctx.font = FONT(700);
+        if (active && clean && fx){
+          // chromatic split
+          const ab = 3 + 14*flash + 8*bass;
+          ctx.globalCompositeOperation = "lighter";
+          ctx.globalAlpha = 0.7;
+          ctx.fillStyle = "#ff0040"; ctx.fillText(txt, x - ab, base);
+          ctx.fillStyle = "#00e5ff"; ctx.fillText(txt, x + ab, base);
+          ctx.globalCompositeOperation = "source-over"; ctx.globalAlpha = 1;
+        }
+        ctx.shadowColor = acc; ctx.shadowBlur = active ? (clean ? 26 : 18) + 34*bass*fx + 24*flash : (clean ? 4 : 8);
         ctx.fillStyle = active ? "#ffffff" : mix(acc, "#ffffff", 0.35);
-        ctx.font = `700 ${FS}px "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace`;
         ctx.fillText(txt, x, base);
-        if (active){ ctx.shadowBlur = 0; ctx.globalAlpha = 0.55; ctx.fillStyle = acc; ctx.fillText(txt, x, base); }
+        if (active){ ctx.shadowBlur = 0; ctx.globalAlpha = 0.5; ctx.fillStyle = acc; ctx.fillText(txt, x, base); }
         ctx.restore();
       } else { ctx.fillStyle = c; ctx.fillText(txt, x, base); }
       i = j;
     }
-    // cursor
+    ctx.globalAlpha = 1;
     if (k === cursorRow && cur >= 0){
       const blink = playing() && reveal(doc[cur], t) < doc[cur].str.length ? 1 : (Math.floor(performance.now()/530) % 2 ? 1 : 0);
-      if (blink){ ctx.fillStyle = acc; ctx.fillRect(g.tx + cursorCol*CW, y + LH*0.12, Math.max(3, CW*0.12), LH*0.76); }
+      if (blink){ ctx.save(); ctx.shadowColor = acc; ctx.shadowBlur = clean ? 16 : 0; ctx.fillStyle = acc; ctx.fillRect(g.tx + cursorCol*CW + gx, y + LH*0.12, Math.max(3, CW*0.12), LH*0.76); ctx.restore(); }
     }
   });
   if (cur < 0){
-    ctx.fillStyle = acc; if (Math.floor(performance.now()/530) % 2) ctx.fillRect(g.tx, top + LH*0.12, Math.max(3,CW*0.12), LH*0.76);
-    ctx.fillStyle = "#4d4766"; ctx.textAlign="right"; ctx.fillText("1", g.x + g.gut - CW*0.6, top + LH*0.72); ctx.textAlign="left";
+    const y0 = clean ? top + 0 - scrollY : top;
+    ctx.fillStyle = acc; if (Math.floor(performance.now()/530) % 2) ctx.fillRect(g.tx, y0 + LH*0.12, Math.max(3,CW*0.12), LH*0.76);
+    if (!clean){ ctx.fillStyle = "#4d4766"; ctx.textAlign="right"; ctx.fillText("1", g.x + g.gut - CW*0.6, top + LH*0.72); ctx.textAlign="left"; }
   }
   ctx.restore();
 
-  // terminal
-  const ty = g.edY + g.edH;
-  ctx.fillStyle = "#0d0b14"; ctx.fillRect(g.x, ty, g.w, g.termH);
-  ctx.fillStyle = "#2a2638"; ctx.fillRect(g.x, ty, g.w, 2);
-  const tfs = Math.round(FS*0.72); ctx.font = `400 ${tfs}px "JetBrains Mono", monospace`;
-  ctx.fillStyle = "#8a84a3"; ctx.fillText("TERMINAL", g.x + 26, ty + tfs + 14);
-  ctx.fillStyle = acc; ctx.fillRect(g.x + 26, ty + tfs + 22, CW*0.72*8*0.95, 3);
-  const tl = [];
-  const hd = doc.length ? doc[0].t : 0;
-  if (t >= hd) tl.push({ s: L.cmd, c: "#8a84a3" });
-  term.forEach(o => { if (t >= o.t) tl.push({ s: o.text, c: "#e9e4f7", lyr: true }); });
-  if (t >= docEnd + 0.3) tl.push({ s: "Process exited with code 0 ♥", c: "#28c840" });
-  const tLH = Math.round(tfs*1.5), tTop = ty + tfs + 50, maxL = Math.max(1, Math.floor((g.termH - (tTop - ty) - 10)/tLH));
-  const tcols = Math.floor((g.w - 60) / (CW*0.72));
-  tl.slice(-maxL).forEach((o, k) => {
-    const yy = tTop + k*tLH + tfs*0.8;
-    let s = o.s; if (s.length > tcols) s = s.slice(0, tcols - 1) + "…";
-    if (o.lyr){ ctx.fillStyle = acc; ctx.fillText("›", g.x + 26, yy); ctx.fillStyle = o.c; ctx.fillText(s, g.x + 26 + CW*0.72*2, yy); }
-    else { ctx.fillStyle = o.c; ctx.fillText(s, g.x + 26, yy); }
-  });
-
-  // status bar
-  const sy = g.y + g.h - g.status;
-  ctx.fillStyle = acc; ctx.fillRect(g.x, sy, g.w, g.status);
-  ctx.fillStyle = "#1a0a14"; ctx.font = `700 ${Math.round(FS*0.55)}px "JetBrains Mono", monospace`; ctx.textBaseline = "middle";
-  const ln = cur >= 0 ? cur + 1 : 1, colN = cur >= 0 ? Math.max(1, reveal(doc[cur], t) + 1) : 1;
-  ctx.fillText(`♪ One More (slowed)`, g.x + 22, sy + g.status/2);
-  ctx.textAlign = "right"; ctx.fillText(`Ln ${ln}, Col ${colN}   UTF-8   ${L.name}`, g.x + g.w - 22, sy + g.status/2); ctx.textAlign = "left";
-  ctx.restore();
-
-  // song progress under the window
-  const dur = haveFile && isFinite(audio.duration) ? audio.duration : docEnd + 2;
-  const py = g.y + g.h + 30;
-  ctx.fillStyle = "#ffffff18"; ctx.fillRect(g.x + 20, py, g.w - 40, 6);
-  ctx.fillStyle = acc; ctx.fillRect(g.x + 20, py, (g.w - 40) * Math.min(1, t/dur), 6);
-  if (S.fmt === "v"){
-    ctx.font = `700 ${Math.round(FS*0.8)}px "JetBrains Mono", monospace`; ctx.textAlign = "center"; ctx.textBaseline = "alphabetic";
-    ctx.fillStyle = "#e9e4f7"; ctx.fillText("S3RL — One More", W/2, 92);
-    ctx.font = `400 ${Math.round(FS*0.6)}px "JetBrains Mono", monospace`; ctx.fillStyle = hexA(acc, 0.9); ctx.fillText("( slowed + coded )", W/2, 128);
-    ctx.textAlign = "left";
+  if (!clean){
+    const ty = g.edY + g.edH;
+    ctx.fillStyle = "#0d0b14"; ctx.fillRect(g.x, ty, g.w, g.termH);
+    ctx.fillStyle = "#2a2638"; ctx.fillRect(g.x, ty, g.w, 2);
+    const tfs = Math.round(FS*0.72); ctx.font = `400 ${tfs}px "JetBrains Mono", monospace`;
+    ctx.fillStyle = "#8a84a3"; ctx.fillText("TERMINAL", g.x + 26, ty + tfs + 14);
+    ctx.fillStyle = acc; ctx.fillRect(g.x + 26, ty + tfs + 22, CW*0.72*8*0.95, 3);
+    const tl = [];
+    const hd = doc.length ? doc[0].t : 0;
+    if (t >= hd) tl.push({ s: L.cmd, c: "#8a84a3" });
+    term.forEach(o => { if (t >= o.t) tl.push({ s: o.text, c: "#e9e4f7", lyr: true }); });
+    if (t >= docEnd + 0.3) tl.push({ s: "Process exited with code 0 ♥", c: "#28c840" });
+    const tLH = Math.round(tfs*1.5), tTop = ty + tfs + 50, maxL = Math.max(1, Math.floor((g.termH - (tTop - ty) - 10)/tLH));
+    const tcols = Math.floor((g.w - 60) / (CW*0.72));
+    tl.slice(-maxL).forEach((o, k) => {
+      const yy = tTop + k*tLH + tfs*0.8;
+      let s = o.s; if (s.length > tcols) s = s.slice(0, tcols - 1) + "…";
+      if (o.lyr){ ctx.fillStyle = acc; ctx.fillText("›", g.x + 26, yy); ctx.fillStyle = o.c; ctx.fillText(s, g.x + 26 + CW*0.72*2, yy); }
+      else { ctx.fillStyle = o.c; ctx.fillText(s, g.x + 26, yy); }
+    });
+    const sy2 = g.y + g.h - g.status;
+    ctx.fillStyle = acc; ctx.fillRect(g.x, sy2, g.w, g.status);
+    ctx.fillStyle = "#1a0a14"; ctx.font = `700 ${Math.round(FS*0.55)}px "JetBrains Mono", monospace`; ctx.textBaseline = "middle";
+    const ln = cur >= 0 ? cur + 1 : 1, colN = cur >= 0 ? Math.max(1, reveal(doc[cur], t) + 1) : 1;
+    ctx.fillText(`♪ One More (slowed)`, g.x + 22, sy2 + g.status/2);
+    ctx.textAlign = "right"; ctx.fillText(`Ln ${ln}, Col ${colN}   UTF-8   ${L.name}`, g.x + g.w - 22, sy2 + g.status/2); ctx.textAlign = "left";
+    ctx.restore();
+    const dur = haveFile && isFinite(audio.duration) ? audio.duration : docEnd + 2;
+    const py = g.y + g.h + 30;
+    ctx.fillStyle = "#ffffff18"; ctx.fillRect(g.x + 20, py, g.w - 40, 6);
+    ctx.fillStyle = acc; ctx.fillRect(g.x + 20, py, (g.w - 40) * Math.min(1, t/dur), 6);
+    if (S.fmt === "v"){
+      ctx.font = `700 ${Math.round(FS*0.8)}px "JetBrains Mono", monospace`; ctx.textAlign = "center"; ctx.textBaseline = "alphabetic";
+      ctx.fillStyle = "#e9e4f7"; ctx.fillText("S3RL — One More", W/2, 92);
+      ctx.font = `400 ${Math.round(FS*0.6)}px "JetBrains Mono", monospace`; ctx.fillStyle = hexA(acc, 0.9); ctx.fillText("( slowed + coded )", W/2, 128);
+      ctx.textAlign = "left";
+    }
   }
   ctx.setTransform(1,0,0,1,0,0);
 
-  // UI
+  if (clean && fx){
+    // white flash on a new line, scanlines, vignette
+    if (flash > 0.01){ ctx.fillStyle = `rgba(255,255,255,${0.10*flash*flash})`; ctx.fillRect(0,0,W,H); }
+    ctx.fillStyle = "rgba(0,0,0,0.16)";
+    for (let y = 0; y < H; y += 4) ctx.fillRect(0, y, W, 1);
+    const vg = ctx.createRadialGradient(W/2, H/2, Math.min(W,H)*0.35, W/2, H/2, Math.max(W,H)*0.72);
+    vg.addColorStop(0, "rgba(0,0,0,0)"); vg.addColorStop(1, `rgba(0,0,0,${0.75 - 0.25*bass})`);
+    ctx.fillStyle = vg; ctx.fillRect(0,0,W,H);
+  }
+
   $("clock").textContent = `${Math.floor(t/60)}:${(t%60).toFixed(1).padStart(4,"0")}`;
   if (!seeking) $("seek").value = t;
   $("play").textContent = playing() ? "⏸ Pauza" : "▶ Odtwórz";
@@ -494,6 +528,8 @@ $("lang").onchange = e => { S.lang = e.target.value; save(); build(); };
 $("fmt").onchange = e => { S.fmt = e.target.value; save(); setFormat(); };
 $("acc").oninput = e => { S.acc = e.target.value; document.documentElement.style.setProperty("--acc", S.acc); save(); };
 $("fx").onchange = e => { S.fx = e.target.checked; save(); };
+$("clean").checked = S.clean;
+$("clean").onchange = e => { S.clean = e.target.checked; save(); setFormat(); };
 $("reshuffle").onclick = () => { S.seed++; save(); build(); };
 document.documentElement.style.setProperty("--acc", S.acc);
 
