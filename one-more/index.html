@@ -154,9 +154,10 @@ function parseLRC(txt){
   for (const raw of txt.split(/\r?\n/)){
     const m = raw.match(/^\s*\[(\d+):(\d+(?:\.\d+)?)\]\s*(.*)$/);
     if (m){
-      const t = +m[1]*60 + +m[2], body = m[3].trim();
-      if (!body){ out.endMark = t; continue; }
-      out.push(Object.assign({ t }, parseWords(body)));
+      const t = +m[1]*60 + +m[2]; let body = m[3].trim(), code = false;
+      if (/^\{code\}/.test(body)){ code = true; body = body.replace(/^\{code\}\s*/, ""); }
+      if (!body){ (out.length ? (out.endMark = t) : (out.headStart = t)); continue; }
+      out.push(Object.assign({ t, code }, parseWords(body)));
     }
     else if (raw.trim()) out.push(Object.assign({ t: null }, parseWords(raw.trim())));
   }
@@ -181,18 +182,28 @@ function parseWords(body){
   // trim leading/trailing whitespace while keeping offsets right
   const lead = text.length - text.trimStart().length;
   text = text.trim();
-  const ws = words.map(w => ({ t: w.t, a: Math.max(0, w.a - lead), b: Math.min(text.length, w.b - lead) })).filter(w => w.b > w.a);
+  const ws = [];
+  words.forEach(w => {
+    const a = Math.max(0, w.a - lead), b = Math.min(text.length, w.b - lead);
+    if (b > a && text.slice(a, b).trim()) ws.push({ t: w.t, a, b });
+    else if (ws.length) ws[ws.length-1].e = w.t;
+  });
+  ws.forEach(w => { const sub = text.slice(w.a, w.b), tr = sub.trimEnd(); w.b = w.a + tr.length; });
   return { text, words: ws.length ? ws : undefined };
 }
 const fmtT = t => { t = Math.max(0,t); const m = Math.floor(t/60), s = t - m*60; return String(m).padStart(2,"0")+":"+s.toFixed(2).padStart(5,"0"); };
 function toLRC(lines){
   const body = lines.map(l => {
-    if (!l.words) return `[${fmtT(l.t)}] ${l.text}`;
+    const cp = l.code ? "{code} " : "";
+    if (!l.words) return `[${fmtT(l.t)}] ${cp}${l.text}`;
     let out = l.text.slice(0, l.words[0].a), pos = l.words[0].a;
-    l.words.forEach(w => { out += l.text.slice(pos, w.a) + `<${fmtT(w.t)}>` + l.text.slice(w.a, w.b); pos = w.b; });
-    return `[${fmtT(l.t)}] ${out}${l.text.slice(pos)}`;
-  }).join("\n");
-  return lines.endMark != null ? body + `\n[${fmtT(lines.endMark)}]` : body;
+    l.words.forEach(w => { out += l.text.slice(pos, w.a) + `<${fmtT(w.t)}>` + l.text.slice(w.a, w.b) + (w.e ? `<${fmtT(w.e)}>` : ""); pos = w.b; });
+    return `[${fmtT(l.t)}] ${cp}${out}${l.text.slice(pos)}`;
+  });
+  const end = lines.endMark;
+  const all = (lines.headStart != null ? [`[${fmtT(lines.headStart)}]`] : []).concat(body);
+  if (end != null){ let k = lines.findIndex(l => l.t >= end); if (k < 0) k = lines.length; all.splice(k + (lines.headStart != null ? 1 : 0), 0, `[${fmtT(end)}]`); }
+  return all.join("\n");
 }
 
 /* ---------- document model ---------- */
@@ -200,13 +211,16 @@ let lyrics = [], doc = [], term = [];
 function rng(seed){ return () => (seed = (seed*1664525 + 1013904223) >>> 0) / 4294967296; }
 
 function build(){
-  lyrics = parseLRC(S.lrc);
+  const parsed = parseLRC(S.lrc);
+  lyrics = parsed.filter(l => !l.code); lyrics.endMark = parsed.endMark; lyrics.headStart = parsed.headStart;
+  const codeLines = parsed.filter(l => l.code);
+  flashTimes = parsed.map(l => l.t);
   const L = LANGS[S.lang], ind = " ".repeat(L.ind);
   const r = rng(S.seed*7919 + 3);
   const order = L.tpl.map((_,i)=>i); for (let i=order.length-1;i>0;i--){ const j = Math.floor(r()*(i+1)); [order[i],order[j]] = [order[j],order[i]]; }
   doc = []; term = [];
   const t0 = lyrics.length ? lyrics[0].t : 2;
-  const headDur = Math.min(Math.max(t0 - 0.2, 0.01), 2.4);
+  const headDur = lyrics.headStart != null && lyrics.headStart < t0 - 0.3 ? t0 - 0.15 - lyrics.headStart : Math.min(Math.max(t0 - 0.2, 0.01), 2.4);
   let hs = t0 - headDur - 0.1, hChars = L.head.reduce((a,h)=>a+h[1].length+1,0), acc = 0;
   for (const [lvl, s] of L.head){
     const a = hs + headDur*acc/hChars; acc += s.length + 1;
@@ -227,12 +241,12 @@ function build(){
       ly.words.forEach((w, wi) => {
         text += esc(ly.text.slice(pos, w.a));
         const wa = a + text.length; text += esc(ly.text.slice(w.a, w.b)); pos = w.b;
-        words.push({ t: w.t, a: wa, b: a + text.length });
+        words.push({ t: w.t, e: w.e, a: wa, b: a + text.length });
       });
       text += esc(ly.text.slice(pos));
       words.forEach((w, wi) => {
         const nx = words[wi+1] ? words[wi+1].t : w.t + 1;
-        w.d = Math.max(0.06, Math.min(nx - w.t, 0.1 + 0.075*(w.b - w.a)));
+        w.d = w.e ? Math.max(0.06, w.e - w.t) : Math.max(0.06, Math.min(nx - w.t, 0.1 + 0.075*(w.b - w.a)));
       });
     } else text = esc(ly.text);
     const str = ind + tpl.slice(0,k) + text + tpl.slice(k+3);
@@ -244,20 +258,35 @@ function build(){
   });
   const last = lyrics.endMark != null ? lyrics.endMark : lyrics.length ? lyrics[lyrics.length-1].t + Math.max(doc[doc.length-1].gap || 3, 1.6) : t0 + 3;
   let ft = last;
-  for (const [lvl, s] of L.foot){ doc.push({ str: ind.repeat(lvl)+s, pre: ind.length*lvl, lyr:[0,0], t: ft, dur: Math.max(s.length*0.035, 0.05) }); ft += Math.max(s.length*0.035, 0.05) + 0.05; }
+  const foot = codeLines.length ? L.foot.slice(0, -1) : L.foot;
+  for (const [lvl, s] of foot){ doc.push({ str: ind.repeat(lvl)+s, pre: ind.length*lvl, lyr:[0,0], t: ft, dur: Math.max(s.length*0.035, 0.05) }); ft += Math.max(s.length*0.035, 0.05) + 0.05; }
+  // "{code}" lines: raw code after the function, typed on their own word times
+  codeLines.forEach((c, ci) => {
+    const nx = codeLines[ci+1] ? codeLines[ci+1].t : c.t + 1.2;
+    let words = null, dur = Math.min(Math.max((nx - c.t)*0.8, 0.2), 3);
+    if (c.words){
+      words = c.words.map((w, wi) => {
+        const n2 = c.words[wi+1] ? c.words[wi+1].t : w.t + 0.6;
+        return { t: w.t, a: w.a, b: w.b, d: w.e ? Math.max(0.06, w.e - w.t) : Math.max(0.06, Math.min(n2 - w.t, 0.1 + 0.06*(w.b - w.a))) };
+      });
+      const lw = words[words.length-1]; dur = lw.t + lw.d + 0.15 - c.t;
+    }
+    doc.push({ str: c.text, pre: 0, lyr: [0, c.text.length], t: c.t, dur, words, preDur: 0.01, code: true });
+    ft = Math.max(ft, c.t + dur);
+  });
   docEnd = ft;
-  for (const d of doc) d.col = colorize(d.str, d.lyr, L);
+  for (const d of doc) d.col = colorize(d.str, d.code ? [0,0] : d.lyr, L);
   layoutDirty = true;
   if (!$("recFrom").value || $("recFrom").dataset.auto === "1") autoRange();
   updateSeekMax();
 }
-let docEnd = 10;
+let docEnd = 10, flashTimes = [];
 
 /* revealed chars of a line at time now; code part fast, lyric spread, tail quick */
 function reveal(d, now){
   if (now < d.t) return -1;
   const p = Math.min((now - d.t) / d.dur, 1), n = d.str.length;
-  if (d.lyric == null) return Math.round(p*n);
+  if (d.lyric == null && !d.words) return Math.round(p*n);
   const [a,b] = d.lyr, pre = a - d.pre;
   if (d.words){
     const w0 = d.words[0];
@@ -405,7 +434,8 @@ function draw(t, dt, eForced){
   // current line + flash
   let cur = -1; for (let i=0;i<doc.length;i++) if (doc[i].t <= t) cur = i;
   let curLyric = -1; for (let i=0;i<lyrics.length;i++) if (lyrics[i].t <= t) curLyric = i;
-  const since = curLyric >= 0 ? t - lyrics[curLyric].t : 99;
+  let lastHit = -99; for (const ft of flashTimes) if (ft <= t && ft > lastHit) lastHit = ft;
+  const since = t - lastHit;
   const flash = Math.exp(-since * 3.5);
 
   // background
@@ -614,7 +644,11 @@ $("toStart").onclick = () => seek(Math.max(0, (lyrics[0]?.t ?? 0) - 3));
 $("seek").addEventListener("input", e => { seeking = true; seek(+e.target.value); });
 $("seek").addEventListener("change", () => { seeking = false; });
 
-function shift(dv){ lyrics.forEach(l => { l.t = Math.max(0, l.t + dv); if (l.words) l.words.forEach(w => w.t = Math.max(0, w.t + dv)); }); if (lyrics.endMark != null) lyrics.endMark += dv; S.lrc = toLRC(lyrics); $("lrc").value = S.lrc; save(); build(); }
+function shift(dv){
+  const all = parseLRC(S.lrc);
+  all.forEach(l => { l.t = Math.max(0, l.t + dv); if (l.words) l.words.forEach(w => { w.t = Math.max(0, w.t + dv); if (w.e) w.e += dv; }); });
+  if (all.endMark != null) all.endMark += dv; if (all.headStart != null) all.headStart += dv;
+  S.lrc = toLRC(all); $("lrc").value = S.lrc; save(); build(); }
 $("shiftM").onclick = () => shift(-0.1);
 $("shiftP").onclick = () => shift(0.1);
 
