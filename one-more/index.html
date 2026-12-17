@@ -1,0 +1,592 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>one_more.js — edit w stylu programowania</title>
+<meta name="claude:search" content="Lyric edit maker in a programming style: the song's lines are typed into a code editor (JavaScript, Python or C++) in sync with the music, with a terminal printing each line, bass-reactive glow and zoom. Load your own audio file, paste lyrics in LRC format or tap along to time them, then record a 9:16, 16:9 or 1:1 video.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#0b0a12;--card:#15131f;--fg:#ece8f6;--mut:#958fab;--acc:#ff5fb8;--line:#2a2638}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,sans-serif;display:flex;min-height:100%}
+aside{width:360px;flex:none;padding:14px;border-right:1px solid var(--line);overflow:auto;max-height:100vh}
+main{flex:1;display:flex;align-items:center;justify-content:center;padding:14px;min-width:0;max-height:100vh}
+canvas{max-width:100%;max-height:calc(100vh - 28px);border-radius:10px;box-shadow:0 10px 50px #0008;background:#000}
+h1{font:700 17px/1.2 "JetBrains Mono",monospace;margin:0 0 4px}
+h1 b{color:var(--acc)}
+p.sub{color:var(--mut);margin:0 0 12px;font-size:13px}
+fieldset{border:1px solid var(--line);border-radius:10px;padding:10px;margin:0 0 10px;background:var(--card)}
+legend{color:var(--mut);font-size:12px;padding:0 4px;text-transform:uppercase;letter-spacing:.06em}
+label{display:block;font-size:13px;color:var(--mut);margin:6px 0 3px}
+.row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+button,select,input[type=number]{font:inherit;color:var(--fg);background:#221e30;border:1px solid var(--line);border-radius:8px;padding:6px 10px;cursor:pointer}
+button:hover{border-color:var(--acc)}
+button.pri{background:var(--acc);color:#1a0a14;border-color:var(--acc);font-weight:700}
+button.on{background:#ff3b5c;border-color:#ff3b5c;color:#fff}
+input[type=number]{width:84px}
+input[type=range]{width:100%;accent-color:var(--acc)}
+input[type=color]{width:40px;height:32px;border:0;background:none;padding:0}
+textarea{width:100%;min-height:170px;font:12.5px/1.5 "JetBrains Mono",monospace;color:var(--fg);background:#0f0d18;border:1px solid var(--line);border-radius:8px;padding:8px;resize:vertical}
+.hint{color:var(--mut);font-size:12px;margin:6px 0 0}
+#tapBox{display:none;margin-top:8px;padding:8px;border:1px dashed var(--acc);border-radius:8px}
+#tapBox.on{display:block}
+#tapNext{font-family:"JetBrains Mono",monospace;color:var(--acc)}
+#tapBtn{width:100%;padding:14px;margin-top:6px;font-size:16px}
+#recInfo a{color:var(--acc)}
+.time{font:12px "JetBrains Mono",monospace;color:var(--mut)}
+@media (max-width:860px){
+  body{flex-direction:column}
+  aside{width:auto;max-height:none;border-right:0;border-bottom:1px solid var(--line);order:2}
+  main{max-height:none;order:1}
+  canvas{max-height:70vh}
+}
+</style>
+</head>
+<body>
+<aside>
+  <h1><b>one_more</b>.js — edit</h1>
+  <p class="sub">Tekst piosenki wpisuje się w edytorze kodu w rytm muzyki. Wczytaj swój plik z piosenką, ustaw czasy linijek i nagraj wideo.</p>
+
+  <fieldset>
+    <legend>Muzyka</legend>
+    <label for="file">Plik audio (np. One More — slowed)</label>
+    <input type="file" id="file" accept="audio/*">
+    <div class="row" style="margin-top:8px">
+      <button id="play" class="pri">▶ Odtwórz</button>
+      <button id="toStart" title="Przewiń do początku fragmentu">⏮ Fragment</button>
+      <span class="time" id="clock">0:00.0</span>
+    </div>
+    <input type="range" id="seek" min="0" max="60" step="0.01" value="0" style="margin-top:8px">
+    <p class="hint">Bez pliku podgląd działa na „cichym” zegarze, żeby sprawdzić animację.</p>
+  </fieldset>
+
+  <fieldset>
+    <legend>Tekst i czasy (LRC)</legend>
+    <textarea id="lrc" spellcheck="false"></textarea>
+    <p class="hint">Format: <code>[mm:ss.xx] linijka</code>. Wklej resztę tekstu od „you don't need them…”, po jednej linijce. Linijki bez czasu dostaną czasy automatycznie — potem zsynchronizuj je przyciskiem niżej.</p>
+    <div class="row" style="margin-top:8px">
+      <button id="tapStart">🥁 Taktuj do muzyki</button>
+      <button id="shiftM" title="Wszystkie linijki wcześniej">−0.1 s</button>
+      <button id="shiftP" title="Wszystkie linijki później">+0.1 s</button>
+    </div>
+    <div id="tapBox">
+      <div>Następna linijka: <span id="tapNext"></span></div>
+      <button id="tapBtn" class="pri">TAP (Spacja)</button>
+      <p class="hint">Stukaj na początku każdej linijki. Backspace cofa, Esc kończy. Muzyka gra od bieżącego miejsca — przewiń przed startem.</p>
+    </div>
+  </fieldset>
+
+  <fieldset>
+    <legend>Wygląd</legend>
+    <div class="row">
+      <div><label for="lang">Język</label>
+        <select id="lang"><option value="js">JavaScript</option><option value="py">Python</option><option value="cpp">C++</option></select></div>
+      <div><label for="fmt">Format</label>
+        <select id="fmt"><option value="v">9:16 (TikTok)</option><option value="h">16:9</option><option value="s">1:1</option></select></div>
+      <div><label for="acc">Akcent</label><input type="color" id="acc" value="#ff5fb8"></div>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <button id="reshuffle">🎲 Inny kod</button>
+      <label style="margin:0;display:flex;gap:6px;align-items:center"><input type="checkbox" id="fx" checked> efekty basu</label>
+    </div>
+  </fieldset>
+
+  <fieldset>
+    <legend>Nagrywanie</legend>
+    <div class="row">
+      <div><label for="recFrom">Od (s)</label><input type="number" id="recFrom" step="0.1"></div>
+      <div><label for="recTo">Do (s)</label><input type="number" id="recTo" step="0.1"></div>
+      <button id="recAuto" style="align-self:flex-end">auto</button>
+    </div>
+    <div class="row" style="margin-top:8px"><button id="rec" class="pri">● Nagraj wideo</button></div>
+    <p class="hint" id="recInfo">Nagrywa się w czasie rzeczywistym — nie przełączaj karty w trakcie.</p>
+  </fieldset>
+</aside>
+<main><canvas id="cv"></canvas></main>
+
+<audio id="audio" preload="auto"></audio>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const cv = $("cv"), ctx = cv.getContext("2d"), audio = $("audio");
+
+/* ---------- defaults ---------- */
+const DEFAULT_LRC = `[00:02.00] you don't need them,
+[00:04.60] there's no reason`;
+
+const S = Object.assign({ lrc: DEFAULT_LRC, lang: "js", fmt: "v", acc: "#ff5fb8", seed: 0, fx: true },
+  JSON.parse(localStorage.getItem("oneMoreEdit") || "{}"));
+function save(){ localStorage.setItem("oneMoreEdit", JSON.stringify(S)); }
+
+/* ---------- languages ---------- */
+const LANGS = {
+  js: {
+    file: "one_more.js", name: "JavaScript", cmd: "$ node one_more.js", ind: 2, cmt: "//",
+    kw: "const let var if else return await async function while for of import from new null true false this".split(" "),
+    head: [[0,"// S3RL — One More (slowed)"],[0,'import { you, them, heart } from "./love.js";'],[0,""],[0,"async function oneMore() {"]],
+    foot: [[0,"}"],[0,""],[0,"oneMore(); // one more time"]],
+    tpl: ['console.log("{L}");','// {L}','await heart.beat("{L}");','let reason = null; // {L}','you.say("{L}");','if (!reason) whisper("{L}");','const feeling = "{L}";'],
+  },
+  py: {
+    file: "one_more.py", name: "Python", cmd: "$ python3 one_more.py", ind: 4, cmt: "#",
+    kw: "def if else elif return not None True False import from while for in and or async await".split(" "),
+    head: [[0,"# S3RL — One More (slowed)"],[0,"from love import you, them, heart"],[0,""],[0,"def one_more():"]],
+    foot: [[0,""],[0,"one_more()  # one more time"]],
+    tpl: ['print("{L}")','# {L}','heart.beat("{L}")','reason = None  # {L}','you.say("{L}")','if not reason: whisper("{L}")','feeling = "{L}"'],
+  },
+  cpp: {
+    file: "one_more.cpp", name: "C++", cmd: "$ g++ one_more.cpp && ./a.out", ind: 4, cmt: "//",
+    kw: "int auto return if else while for const nullptr true false void std include".split(" "),
+    head: [[0,"// S3RL — One More (slowed)"],[0,"#include <iostream>"],[0,'#include "love.hpp"'],[0,""],[0,"int main() {"]],
+    foot: [[1,"return 0;"],[0,"}"]],
+    tpl: ['std::cout << "{L}" << \'\\n\';','// {L}','heart.beat("{L}");','auto reason = nullptr; // {L}','you.say("{L}");','if (!reason) whisper("{L}");','const auto feeling = "{L}";'],
+  },
+};
+
+/* ---------- LRC ---------- */
+function parseLRC(txt){
+  const out = [];
+  for (const raw of txt.split(/\r?\n/)){
+    const m = raw.match(/^\s*\[(\d+):(\d+(?:\.\d+)?)\]\s*(.*)$/);
+    if (m){ if (m[3].trim()) out.push({ t: +m[1]*60 + +m[2], text: m[3].trim() }); }
+    else if (raw.trim()) out.push({ t: null, text: raw.trim() });
+  }
+  let prev = null;
+  for (const l of out){ if (l.t == null) l.t = prev == null ? 2 : prev + 2.6; prev = l.t; }
+  out.sort((a,b) => a.t - b.t);
+  return out;
+}
+const fmtT = t => { t = Math.max(0,t); const m = Math.floor(t/60), s = t - m*60; return String(m).padStart(2,"0")+":"+s.toFixed(2).padStart(5,"0"); };
+const toLRC = lines => lines.map(l => `[${fmtT(l.t)}] ${l.text}`).join("\n");
+
+/* ---------- document model ---------- */
+let lyrics = [], doc = [], term = [];
+function rng(seed){ return () => (seed = (seed*1664525 + 1013904223) >>> 0) / 4294967296; }
+
+function build(){
+  lyrics = parseLRC(S.lrc);
+  const L = LANGS[S.lang], ind = " ".repeat(L.ind);
+  const r = rng(S.seed*7919 + 3);
+  const order = L.tpl.map((_,i)=>i); for (let i=order.length-1;i>0;i--){ const j = Math.floor(r()*(i+1)); [order[i],order[j]] = [order[j],order[i]]; }
+  doc = []; term = [];
+  const t0 = lyrics.length ? lyrics[0].t : 2;
+  const headDur = Math.min(Math.max(t0 - 0.2, 0.01), 2.4);
+  let hs = t0 - headDur - 0.1, hChars = L.head.reduce((a,h)=>a+h[1].length+1,0), acc = 0;
+  for (const [lvl, s] of L.head){
+    const a = hs + headDur*acc/hChars; acc += s.length + 1;
+    doc.push({ str: ind.repeat(lvl)+s, pre: ind.length*lvl, lyr: [0,0], t: a, dur: Math.max(headDur*(s.length+1)/hChars, 0.01) });
+  }
+  lyrics.forEach((ly, i) => {
+    const next = lyrics[i+1] ? lyrics[i+1].t : ly.t + 3.2;
+    const gap = Math.max(next - ly.t, 0.25);
+    let tpl = L.tpl[order[i % order.length]];
+    const isCmt = tpl.trim().startsWith(L.cmt);
+    const text = isCmt ? ly.text : ly.text.replace(/\\/g,"\\\\").replace(/"/g,'\\"');
+    const k = tpl.indexOf("{L}");
+    const str = ind + tpl.slice(0,k) + text + tpl.slice(k+3);
+    const a = ind.length + k, b = a + text.length;
+    doc.push({ str, pre: ind.length, lyr: [a,b], t: ly.t, dur: Math.min(Math.max(gap*0.82, 0.3), 6), lyric: i, gap });
+    term.push({ text: ly.text, t: ly.t + Math.min(Math.max(gap*0.82, 0.3), 6) });
+  });
+  const last = lyrics.length ? lyrics[lyrics.length-1].t + Math.max(doc[doc.length-1].gap || 3, 1.6) : t0 + 3;
+  let ft = last;
+  for (const [lvl, s] of L.foot){ doc.push({ str: ind.repeat(lvl)+s, pre: ind.length*lvl, lyr:[0,0], t: ft, dur: Math.max(s.length*0.035, 0.05) }); ft += Math.max(s.length*0.035, 0.05) + 0.05; }
+  docEnd = ft;
+  for (const d of doc) d.col = colorize(d.str, d.lyr, L);
+  layoutDirty = true;
+  if (!$("recFrom").value || $("recFrom").dataset.auto === "1") autoRange();
+  updateSeekMax();
+}
+let docEnd = 10;
+
+/* revealed chars of a line at time now; code part fast, lyric spread, tail quick */
+function reveal(d, now){
+  if (now < d.t) return -1;
+  const p = Math.min((now - d.t) / d.dur, 1), n = d.str.length;
+  if (d.lyric == null) return Math.round(p*n);
+  const [a,b] = d.lyr, pre = a - d.pre;
+  const P1 = 0.14, P2 = 0.92;
+  if (p < P1) return d.pre + Math.round(pre * p/P1);
+  if (p < P2) return a + Math.round((b-a) * (p-P1)/(P2-P1));
+  return b + Math.round((n-b) * (p-P2)/(1-P2));
+}
+
+/* ---------- syntax colors ---------- */
+const C = { txt:"#d7d2e6", kw:"#c792ea", str:"#c3e88d", num:"#f78c6c", fn:"#82aaff", cmt:"#6b6585", pun:"#89ddff", typ:"#ffcb6b", pre:"#c792ea" };
+function colorize(s, lyr, L){
+  const col = new Array(s.length).fill(C.txt);
+  let i = 0;
+  const trimmed = s.trimStart();
+  if (S.lang === "cpp" && trimmed.startsWith("#")){
+    const st = s.length - trimmed.length, sp = s.indexOf(" ", st);
+    for (let j=st;j<(sp<0?s.length:sp);j++) col[j] = C.pre;
+    for (let j=sp<0?s.length:sp;j<s.length;j++) col[j] = C.str;
+    i = s.length;
+  }
+  while (i < s.length){
+    const ch = s[i];
+    if (s.startsWith(L.cmt, i)){ for (let j=i;j<s.length;j++) col[j]=C.cmt; break; }
+    if (ch === '"' || ch === "'"){ let j=i+1; while (j<s.length && s[j]!==ch){ if (s[j]==="\\") j++; j++; } for (let k=i;k<=Math.min(j,s.length-1);k++) col[k]=C.str; i=j+1; continue; }
+    if (/[0-9]/.test(ch)){ let j=i; while (j<s.length && /[0-9.]/.test(s[j])) j++; for (let k=i;k<j;k++) col[k]=C.num; i=j; continue; }
+    if (/[A-Za-z_]/.test(ch)){
+      let j=i; while (j<s.length && /[A-Za-z0-9_]/.test(s[j])) j++;
+      const w = s.slice(i,j);
+      let c = C.txt;
+      if (L.kw.includes(w)) c = C.kw;
+      else if (s[j] === "(") c = C.fn;
+      else if (/^[A-Z]/.test(w)) c = C.typ;
+      else if (s[i-1] === ".") c = C.typ;
+      for (let k=i;k<j;k++) col[k]=c; i=j; continue;
+    }
+    if (/[{}()\[\];,.:<>=!&|+\-*/]/.test(ch)) col[i] = C.pun;
+    i++;
+  }
+  for (let k=lyr[0]; k<lyr[1]; k++) col[k] = "LYR";
+  return col;
+}
+
+/* ---------- layout ---------- */
+let W, H, FS, CW, LH, cols, layoutDirty = true, rows = [];
+const FMT = { v:[1080,1920], h:[1920,1080], s:[1080,1080] };
+function setFormat(){
+  [W,H] = FMT[S.fmt]; cv.width = W; cv.height = H;
+  FS = S.fmt === "h" ? 34 : 38;
+  layoutDirty = true;
+}
+const geo = {};
+function layout(){
+  ctx.font = `400 ${FS}px "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace`;
+  CW = ctx.measureText("M").width; LH = Math.round(FS*1.55);
+  const m = S.fmt === "v" ? 48 : 40;
+  geo.x = m; geo.y = S.fmt === "v" ? 150 : 60; geo.w = W - 2*m; geo.h = H - geo.y - (S.fmt === "v" ? 170 : 60);
+  geo.bar = 64; geo.tab = 58; geo.status = 46;
+  geo.termH = Math.round(geo.h * (S.fmt === "h" ? 0.26 : 0.22));
+  geo.edY = geo.y + geo.bar + geo.tab; geo.edH = geo.h - geo.bar - geo.tab - geo.status - geo.termH;
+  geo.gut = Math.round(CW*4.2);
+  geo.tx = geo.x + geo.gut + CW*1.2;
+  cols = Math.max(12, Math.floor((geo.x + geo.w - geo.tx - CW) / CW));
+  rows = [];
+  doc.forEach((d, li) => {
+    const s = d.str; let st = 0, first = true;
+    const cont = Math.min(d.pre + 2, Math.floor(cols/3));
+    do {
+      const room = first ? cols : cols - cont;
+      let en = Math.min(s.length, st + room);
+      if (en < s.length){ const sp = s.lastIndexOf(" ", en); if (sp > st + room*0.4) en = sp + 1; }
+      rows.push({ li, st, en, off: first ? 0 : cont, first });
+      st = en; first = false;
+    } while (st < s.length);
+  });
+  layoutDirty = false;
+}
+
+/* ---------- audio graph ---------- */
+let AC = null, analyser = null, mediaDest = null, fbins = null, haveFile = false;
+function ensureAudio(){
+  if (AC) { if (AC.state === "suspended") AC.resume(); return; }
+  AC = new (window.AudioContext || window.webkitAudioContext)();
+  const src = AC.createMediaElementSource(audio);
+  analyser = AC.createAnalyser(); analyser.fftSize = 1024; analyser.smoothingTimeConstant = 0.6;
+  mediaDest = AC.createMediaStreamDestination();
+  src.connect(analyser); analyser.connect(AC.destination); analyser.connect(mediaDest);
+  fbins = new Uint8Array(analyser.frequencyBinCount);
+}
+
+/* ---------- clock ---------- */
+let demoT = 0, demoPlaying = false;
+const now = () => haveFile ? audio.currentTime : demoT;
+const playing = () => haveFile ? !audio.paused : demoPlaying;
+function play(){ if (haveFile){ ensureAudio(); return audio.play(); } demoPlaying = true; return Promise.resolve(); }
+function pause(){ if (haveFile) audio.pause(); demoPlaying = false; }
+function seek(t){ t = Math.max(0, t); if (haveFile) audio.currentTime = t; else demoT = t; }
+
+/* ---------- render ---------- */
+let bass = 0, scrollY = 0, lastFrame = performance.now();
+function hexA(hex, a){ const n = parseInt(hex.slice(1),16); return `rgba(${n>>16},${(n>>8)&255},${n&255},${a})`; }
+
+function frame(ts){
+  const dt = Math.min((ts - lastFrame)/1000, 0.1); lastFrame = ts;
+  if (!haveFile && demoPlaying){ demoT += dt; if (demoT > docEnd + 2) demoPlaying = false; }
+  if (layoutDirty) layout();
+  const t = now(), acc = S.acc, L = LANGS[S.lang];
+
+  // bass energy
+  let e = 0;
+  if (analyser && playing()){ analyser.getByteFrequencyData(fbins); let s = 0; for (let i=1;i<7;i++) s += fbins[i]; e = Math.max(0, (s/6/255 - 0.45)/0.55); }
+  bass += (e - bass) * (1 - Math.exp(-dt * (e > bass ? 30 : 6)));
+  const fx = S.fx ? 1 : 0;
+
+  // current line + flash
+  let cur = -1; for (let i=0;i<doc.length;i++) if (doc[i].t <= t) cur = i;
+  let curLyric = -1; for (let i=0;i<lyrics.length;i++) if (lyrics[i].t <= t) curLyric = i;
+  const flash = curLyric >= 0 ? Math.exp(-(t - lyrics[curLyric].t) * 3.5) : 0;
+
+  // background
+  ctx.setTransform(1,0,0,1,0,0);
+  const bg = ctx.createRadialGradient(W/2, H*0.45, 0, W/2, H*0.45, Math.max(W,H)*0.75);
+  bg.addColorStop(0, hexA(acc, 0.10 + 0.10*bass*fx + 0.05*flash));
+  bg.addColorStop(1, "#05040a");
+  ctx.fillStyle = bg; ctx.fillRect(0,0,W,H);
+
+  // camera pulse
+  const z = 1 + fx*(0.012*bass + 0.01*flash);
+  ctx.setTransform(z,0,0,z,(1-z)*W/2,(1-z)*H/2);
+
+  // window
+  const g = geo;
+  ctx.save();
+  ctx.shadowColor = hexA(acc, 0.35 + 0.4*bass*fx); ctx.shadowBlur = 50 + 60*bass*fx;
+  roundRect(g.x, g.y, g.w, g.h, 22); ctx.fillStyle = "#12101b"; ctx.fill();
+  ctx.restore();
+  ctx.save(); roundRect(g.x, g.y, g.w, g.h, 22); ctx.clip();
+
+  // title bar
+  ctx.fillStyle = "#1a1726"; ctx.fillRect(g.x, g.y, g.w, g.bar);
+  ["#ff5f57","#febc2e","#28c840"].forEach((c,i)=>{ ctx.fillStyle=c; ctx.beginPath(); ctx.arc(g.x+36+i*34, g.y+g.bar/2, 10, 0, 7); ctx.fill(); });
+  ctx.font = `400 ${Math.round(FS*0.62)}px "JetBrains Mono", monospace`; ctx.fillStyle = "#8a84a3"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  ctx.fillText(`${L.file} — love-project`, g.x + g.w/2, g.y + g.bar/2);
+  // tab
+  ctx.fillStyle = "#15131f"; ctx.fillRect(g.x, g.y+g.bar, g.w, g.tab);
+  ctx.fillStyle = "#12101b"; ctx.fillRect(g.x, g.y+g.bar, 330, g.tab);
+  ctx.fillStyle = acc; ctx.fillRect(g.x, g.y+g.bar, 330, 4);
+  ctx.textAlign = "left"; ctx.fillStyle = "#e9e4f7"; ctx.font = `400 ${Math.round(FS*0.66)}px "JetBrains Mono", monospace`;
+  ctx.fillText((cur >= 0 && t < docEnd ? "● " : "") + L.file, g.x+26, g.y+g.bar+g.tab/2+2);
+
+  // editor area
+  const top = g.edY + 18;
+  ctx.font = `400 ${FS}px "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace`;
+  ctx.textBaseline = "alphabetic";
+
+  // visible rows & cursor
+  let cursorRow = 0, cursorCol = 0, visRows = [];
+  rows.forEach((r, ri) => {
+    const d = doc[r.li], n = reveal(d, t);
+    if (n < 0) return;
+    if (n < r.st && !(r.first && n === 0)) return;
+    visRows.push({ r, ri, n });
+    if (r.li === cur && n >= r.st && (n <= r.en || r.en === d.str.length)) { cursorRow = visRows.length - 1; cursorCol = r.off + Math.min(n, r.en) - r.st; }
+  });
+  const target = Math.max(0, (cursorRow + 1) * LH - g.edH * 0.62);
+  scrollY += (target - scrollY) * (1 - Math.exp(-dt * 7));
+  if (Math.abs(target - scrollY) > g.edH) scrollY = target;
+
+  ctx.save();
+  ctx.beginPath(); ctx.rect(g.x, g.edY, g.w, g.edH); ctx.clip();
+  // gutter
+  ctx.fillStyle = "#100e18"; ctx.fillRect(g.x, g.edY, g.gut, g.edH);
+  const curLi = cur;
+  visRows.forEach((v, k) => {
+    const y = top + k*LH - scrollY;
+    if (y < g.edY - LH || y > g.edY + g.edH + LH) return;
+    const d = doc[v.r.li], base = y + LH*0.72;
+    if (v.r.li === curLi){
+      ctx.fillStyle = hexA(acc, 0.07 + (d.lyric != null ? 0.12*flash*fx : 0));
+      ctx.fillRect(g.x + g.gut, y, g.w - g.gut, LH);
+    }
+    if (v.r.first){
+      ctx.fillStyle = v.r.li === curLi ? "#e9e4f7" : "#4d4766";
+      ctx.textAlign = "right"; ctx.fillText(String(v.r.li + 1), g.x + g.gut - CW*0.6, base); ctx.textAlign = "left";
+    }
+    // draw runs
+    const end = Math.min(v.n, v.r.en);
+    let i = v.r.st;
+    while (i < end){
+      const c = d.col[i]; let j = i + 1; while (j < end && d.col[j] === c) j++;
+      const x = g.tx + (v.r.off + i - v.r.st) * CW, txt = d.str.slice(i, j);
+      if (c === "LYR"){
+        const active = v.r.li === curLi;
+        ctx.save();
+        ctx.shadowColor = acc; ctx.shadowBlur = active ? 18 + 30*bass*fx + 20*flash : 8;
+        ctx.fillStyle = active ? "#ffffff" : mix(acc, "#ffffff", 0.35);
+        ctx.font = `700 ${FS}px "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace`;
+        ctx.fillText(txt, x, base);
+        if (active){ ctx.shadowBlur = 0; ctx.globalAlpha = 0.55; ctx.fillStyle = acc; ctx.fillText(txt, x, base); }
+        ctx.restore();
+      } else { ctx.fillStyle = c; ctx.fillText(txt, x, base); }
+      i = j;
+    }
+    // cursor
+    if (k === cursorRow && cur >= 0){
+      const blink = playing() && reveal(doc[cur], t) < doc[cur].str.length ? 1 : (Math.floor(performance.now()/530) % 2 ? 1 : 0);
+      if (blink){ ctx.fillStyle = acc; ctx.fillRect(g.tx + cursorCol*CW, y + LH*0.12, Math.max(3, CW*0.12), LH*0.76); }
+    }
+  });
+  if (cur < 0){
+    ctx.fillStyle = acc; if (Math.floor(performance.now()/530) % 2) ctx.fillRect(g.tx, top + LH*0.12, Math.max(3,CW*0.12), LH*0.76);
+    ctx.fillStyle = "#4d4766"; ctx.textAlign="right"; ctx.fillText("1", g.x + g.gut - CW*0.6, top + LH*0.72); ctx.textAlign="left";
+  }
+  ctx.restore();
+
+  // terminal
+  const ty = g.edY + g.edH;
+  ctx.fillStyle = "#0d0b14"; ctx.fillRect(g.x, ty, g.w, g.termH);
+  ctx.fillStyle = "#2a2638"; ctx.fillRect(g.x, ty, g.w, 2);
+  const tfs = Math.round(FS*0.72); ctx.font = `400 ${tfs}px "JetBrains Mono", monospace`;
+  ctx.fillStyle = "#8a84a3"; ctx.fillText("TERMINAL", g.x + 26, ty + tfs + 14);
+  ctx.fillStyle = acc; ctx.fillRect(g.x + 26, ty + tfs + 22, CW*0.72*8*0.95, 3);
+  const tl = [];
+  const hd = doc.length ? doc[0].t : 0;
+  if (t >= hd) tl.push({ s: L.cmd, c: "#8a84a3" });
+  term.forEach(o => { if (t >= o.t) tl.push({ s: o.text, c: "#e9e4f7", lyr: true }); });
+  if (t >= docEnd + 0.3) tl.push({ s: "Process exited with code 0 ♥", c: "#28c840" });
+  const tLH = Math.round(tfs*1.5), tTop = ty + tfs + 50, maxL = Math.max(1, Math.floor((g.termH - (tTop - ty) - 10)/tLH));
+  const tcols = Math.floor((g.w - 60) / (CW*0.72));
+  tl.slice(-maxL).forEach((o, k) => {
+    const yy = tTop + k*tLH + tfs*0.8;
+    let s = o.s; if (s.length > tcols) s = s.slice(0, tcols - 1) + "…";
+    if (o.lyr){ ctx.fillStyle = acc; ctx.fillText("›", g.x + 26, yy); ctx.fillStyle = o.c; ctx.fillText(s, g.x + 26 + CW*0.72*2, yy); }
+    else { ctx.fillStyle = o.c; ctx.fillText(s, g.x + 26, yy); }
+  });
+
+  // status bar
+  const sy = g.y + g.h - g.status;
+  ctx.fillStyle = acc; ctx.fillRect(g.x, sy, g.w, g.status);
+  ctx.fillStyle = "#1a0a14"; ctx.font = `700 ${Math.round(FS*0.55)}px "JetBrains Mono", monospace`; ctx.textBaseline = "middle";
+  const ln = cur >= 0 ? cur + 1 : 1, colN = cur >= 0 ? Math.max(1, reveal(doc[cur], t) + 1) : 1;
+  ctx.fillText(`♪ One More (slowed)`, g.x + 22, sy + g.status/2);
+  ctx.textAlign = "right"; ctx.fillText(`Ln ${ln}, Col ${colN}   UTF-8   ${L.name}`, g.x + g.w - 22, sy + g.status/2); ctx.textAlign = "left";
+  ctx.restore();
+
+  // song progress under the window
+  const dur = haveFile && isFinite(audio.duration) ? audio.duration : docEnd + 2;
+  const py = g.y + g.h + 30;
+  ctx.fillStyle = "#ffffff18"; ctx.fillRect(g.x + 20, py, g.w - 40, 6);
+  ctx.fillStyle = acc; ctx.fillRect(g.x + 20, py, (g.w - 40) * Math.min(1, t/dur), 6);
+  if (S.fmt === "v"){
+    ctx.font = `700 ${Math.round(FS*0.8)}px "JetBrains Mono", monospace`; ctx.textAlign = "center"; ctx.textBaseline = "alphabetic";
+    ctx.fillStyle = "#e9e4f7"; ctx.fillText("S3RL — One More", W/2, 92);
+    ctx.font = `400 ${Math.round(FS*0.6)}px "JetBrains Mono", monospace`; ctx.fillStyle = hexA(acc, 0.9); ctx.fillText("( slowed + coded )", W/2, 128);
+    ctx.textAlign = "left";
+  }
+  ctx.setTransform(1,0,0,1,0,0);
+
+  // UI
+  $("clock").textContent = `${Math.floor(t/60)}:${(t%60).toFixed(1).padStart(4,"0")}`;
+  if (!seeking) $("seek").value = t;
+  $("play").textContent = playing() ? "⏸ Pauza" : "▶ Odtwórz";
+  if (rec && t >= recEnd) stopRec();
+  requestAnimationFrame(frame);
+}
+function roundRect(x,y,w,h,r){ ctx.beginPath(); ctx.moveTo(x+r,y); ctx.arcTo(x+w,y,x+w,y+h,r); ctx.arcTo(x+w,y+h,x,y+h,r); ctx.arcTo(x,y+h,x,y,r); ctx.arcTo(x,y,x+w,y,r); ctx.closePath(); }
+function mix(a, b, k){ const p = s => [1,3,5].map(i => parseInt(s.substr(i,2),16)); const A = p(a), B = p(b); return `rgb(${A.map((v,i)=>Math.round(v+(B[i]-v)*k)).join(",")})`; }
+
+/* ---------- controls ---------- */
+let seeking = false;
+function updateSeekMax(){ $("seek").max = haveFile && isFinite(audio.duration) ? audio.duration : Math.ceil(docEnd + 3); }
+function autoRange(){
+  const a = lyrics.length ? lyrics[0].t : 0;
+  $("recFrom").value = Math.max(0, a - 3).toFixed(1);
+  $("recTo").value = (docEnd + 2).toFixed(1);
+  $("recFrom").dataset.auto = "1";
+}
+$("recFrom").oninput = $("recTo").oninput = () => $("recFrom").dataset.auto = "0";
+$("recAuto").onclick = autoRange;
+
+$("lrc").value = S.lrc;
+let lrcTimer;
+$("lrc").addEventListener("input", () => { clearTimeout(lrcTimer); lrcTimer = setTimeout(() => { S.lrc = $("lrc").value; save(); build(); }, 250); });
+$("lang").value = S.lang; $("fmt").value = S.fmt; $("acc").value = S.acc; $("fx").checked = S.fx;
+$("lang").onchange = e => { S.lang = e.target.value; save(); build(); };
+$("fmt").onchange = e => { S.fmt = e.target.value; save(); setFormat(); };
+$("acc").oninput = e => { S.acc = e.target.value; document.documentElement.style.setProperty("--acc", S.acc); save(); };
+$("fx").onchange = e => { S.fx = e.target.checked; save(); };
+$("reshuffle").onclick = () => { S.seed++; save(); build(); };
+document.documentElement.style.setProperty("--acc", S.acc);
+
+$("file").onchange = e => {
+  const f = e.target.files[0]; if (!f) return;
+  audio.src = URL.createObjectURL(f); haveFile = true; demoPlaying = false;
+  audio.onloadedmetadata = () => { updateSeekMax(); seek(Math.max(0, (lyrics[0]?.t ?? 0) - 3)); };
+};
+$("play").onclick = () => playing() ? pause() : play();
+$("toStart").onclick = () => seek(Math.max(0, (lyrics[0]?.t ?? 0) - 3));
+$("seek").addEventListener("input", e => { seeking = true; seek(+e.target.value); });
+$("seek").addEventListener("change", () => { seeking = false; });
+
+function shift(dv){ lyrics.forEach(l => l.t = Math.max(0, l.t + dv)); S.lrc = toLRC(lyrics); $("lrc").value = S.lrc; save(); build(); }
+$("shiftM").onclick = () => shift(-0.1);
+$("shiftP").onclick = () => shift(0.1);
+
+/* ---------- tap sync ---------- */
+let tap = null;
+function tapUI(){
+  $("tapBox").classList.toggle("on", !!tap);
+  $("tapStart").classList.toggle("on", !!tap);
+  $("tapStart").textContent = tap ? "■ Zakończ taktowanie" : "🥁 Taktuj do muzyki";
+  if (tap) $("tapNext").textContent = tap.i < tap.lines.length ? `${tap.i+1}/${tap.lines.length} — ${tap.lines[tap.i].text}` : "koniec ✓";
+}
+function tapStart(){
+  const lines = parseLRC($("lrc").value);
+  if (!lines.length) return;
+  tap = { lines, i: 0 };
+  if (!playing()) play();
+  tapUI();
+}
+function tapHit(){
+  if (!tap || tap.i >= tap.lines.length) return;
+  tap.lines[tap.i].t = now(); tap.i++;
+  if (tap.i >= tap.lines.length) tapEnd(); else tapUI();
+}
+function tapUndo(){ if (tap && tap.i > 0){ tap.i--; tapUI(); } }
+function tapEnd(){
+  if (!tap) return;
+  // lines not tapped keep spacing relative to the last tapped one
+  for (let i = Math.max(1, tap.i); i < tap.lines.length; i++) if (tap.lines[i].t <= tap.lines[i-1].t) tap.lines[i].t = tap.lines[i-1].t + 2.6;
+  S.lrc = toLRC(tap.lines); $("lrc").value = S.lrc; save();
+  tap = null; tapUI(); build();
+}
+$("tapStart").onclick = () => tap ? tapEnd() : tapStart();
+$("tapBtn").onclick = tapHit;
+window.addEventListener("keydown", e => {
+  if (e.target.tagName === "TEXTAREA" || e.target.tagName === "INPUT" && e.target.type !== "range") return;
+  if (e.code === "Space"){ e.preventDefault(); if (tap) tapHit(); else playing() ? pause() : play(); }
+  else if (e.code === "Backspace" && tap){ e.preventDefault(); tapUndo(); }
+  else if (e.code === "Escape" && tap) tapEnd();
+});
+
+/* ---------- recording ---------- */
+let rec = null, recEnd = 0, chunks = [];
+function pickMime(){
+  for (const m of ["video/mp4;codecs=avc1.42E01E,mp4a.40.2","video/mp4","video/webm;codecs=vp9,opus","video/webm;codecs=vp8,opus","video/webm"])
+    if (window.MediaRecorder && MediaRecorder.isTypeSupported(m)) return m;
+  return "";
+}
+async function startRec(){
+  if (!window.MediaRecorder || !cv.captureStream){ $("recInfo").textContent = "Ta przeglądarka nie umie nagrywać canvasu — użyj Chrome lub Edge."; return; }
+  const from = +$("recFrom").value || 0; recEnd = +$("recTo").value || docEnd + 2;
+  if (recEnd <= from){ $("recInfo").textContent = "„Do” musi być większe niż „Od”."; return; }
+  pause(); seek(from); scrollY = 0;
+  const stream = cv.captureStream(60);
+  if (haveFile){ ensureAudio(); mediaDest.stream.getAudioTracks().forEach(tr => stream.addTrack(tr)); }
+  const mime = pickMime();
+  rec = new MediaRecorder(stream, { mimeType: mime || undefined, videoBitsPerSecond: 12e6, audioBitsPerSecond: 192e3 });
+  chunks = [];
+  rec.ondataavailable = ev => ev.data.size && chunks.push(ev.data);
+  rec.onstop = () => {
+    const type = rec.mimeType || mime || "video/webm";
+    const blob = new Blob(chunks, { type });
+    const url = URL.createObjectURL(blob), ext = type.includes("mp4") ? "mp4" : "webm";
+    $("recInfo").innerHTML = `Gotowe: <a href="${url}" download="one_more_edit.${ext}">pobierz one_more_edit.${ext}</a> (${(blob.size/1e6).toFixed(1)} MB)`;
+    rec = null; $("rec").textContent = "● Nagraj wideo"; $("rec").classList.remove("on");
+  };
+  await new Promise(r => setTimeout(r, 120));
+  rec.start(250);
+  await play();
+  $("rec").textContent = "■ Zatrzymaj"; $("rec").classList.add("on");
+  $("recInfo").textContent = haveFile ? "Nagrywanie… nie przełączaj karty." : "Nagrywanie bez dźwięku (nie wczytano pliku)…";
+}
+function stopRec(){ if (rec && rec.state !== "inactive"){ rec.stop(); pause(); } }
+$("rec").onclick = () => rec ? stopRec() : startRec();
+
+/* ---------- go ---------- */
+setFormat(); build();
+seek(Math.max(0, (lyrics[0]?.t ?? 0) - 3));
+(document.fonts ? document.fonts.ready : Promise.resolve()).then(() => { layoutDirty = true; });
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
