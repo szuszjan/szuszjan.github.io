@@ -356,7 +356,7 @@ const FMT = { v:[1080,1920], h:[1920,1080], s:[1080,1080] };
 function setFormat(){
   [W,H] = FMT[S.fmt]; cv.width = W; cv.height = H;
   FS = S.clean ? (S.fmt === "h" ? 50 : 54) : (S.fmt === "h" ? 34 : 38);
-  firstFrame = true;
+  firstFrame = true; firstCam = true;
   layoutDirty = true;
 }
 const geo = {};
@@ -371,7 +371,7 @@ function layout(){
   geo.gut = Math.round(CW*4.2);
   geo.tx = geo.x + geo.gut + CW*1.2;
   if (S.clean){
-    const cm = S.fmt === "h" ? 160 : 80;
+    const cm = S.fmt === "h" ? 200 : 100;
     Object.assign(geo, { x: cm, y: 0, w: W - 2*cm, h: H, bar: 0, tab: 0, status: 0, termH: 0, edY: 0, edH: H, gut: 0, tx: cm });
   }
   cols = Math.max(12, Math.floor((geo.x + geo.w - geo.tx - CW) / CW));
@@ -411,7 +411,7 @@ function pause(){ if (haveFile) audio.pause(); demoPlaying = false; }
 function seek(t){ t = Math.max(0, t); if (haveFile) audio.currentTime = t; else demoT = t; }
 
 /* ---------- render ---------- */
-let bass = 0, scrollY = 0, lastFrame = performance.now(), firstFrame = true;
+let bass = 0, bassSlow = 0, kickEnv = 0, camX = 0, scrollY = 0, lastFrame = performance.now(), firstFrame = true, firstCam = true;
 function hexA(hex, a){ const n = parseInt(hex.slice(1),16); return `rgba(${n>>16},${(n>>8)&255},${n&255},${a})`; }
 
 let offline = false;
@@ -439,6 +439,9 @@ function draw(t, dt, eForced){
   if (eForced != null) e = eForced;
   else if (analyser && playing()){ analyser.getByteFrequencyData(fbins); let s = 0; for (let i=1;i<7;i++) s += fbins[i]; e = Math.max(0, (s/6/255 - 0.45)/0.55); }
   bass += (e - bass) * (1 - Math.exp(-dt * (e > bass ? 30 : 6)));
+  bassSlow += (e - bassSlow) * (1 - Math.exp(-dt * 2.5));
+  kickEnv = Math.max(Math.max(0, e - bassSlow - 0.08) * 1.6, kickEnv * Math.exp(-dt * 9));
+  const kick = Math.min(1, kickEnv);
   const fx = S.fx ? 1 : 0;
 
   // current line + flash
@@ -446,6 +449,7 @@ function draw(t, dt, eForced){
   let curLyric = -1; for (let i=0;i<lyrics.length;i++) if (lyrics[i].t <= t) curLyric = i;
   let lastHit = -99; for (const ft of flashTimes) if (ft <= t && ft > lastHit) lastHit = ft;
   const since = t - lastHit;
+  let hits = 0; for (const ft of flashTimes) if (ft <= t) hits++;
   const flash = Math.exp(-since * 3.5);
 
   // background
@@ -466,30 +470,6 @@ function draw(t, dt, eForced){
   const introEnd = doc.length ? doc[0].t : Infinity;
   if (intro && t >= intro.t && t < introEnd){ drawIntro(t, dt, bass, fx, acc, L, introEnd); return; }
 
-  // camera: zoom punch on each new line + bass pulse, small shake
-  const punch = clean ? 0.045*flash*flash : 0.01*flash;
-  const z = 1 + fx*((clean ? 0.025 : 0.012)*bass + punch);
-  const sh = clean ? fx*(bass*bass*7 + flash*flash*10) : 0;
-  const sx = sh*Math.sin(t*61.3), sy = sh*Math.cos(t*47.9);
-  ctx.setTransform(z,0,0,z,(1-z)*W/2 + sx,(1-z)*H/2 + sy);
-
-  if (!clean){
-    ctx.save();
-    ctx.shadowColor = hexA(acc, 0.35 + 0.4*bass*fx); ctx.shadowBlur = 50 + 60*bass*fx;
-    roundRect(g.x, g.y, g.w, g.h, 22); ctx.fillStyle = "#12101b"; ctx.fill();
-    ctx.restore();
-    ctx.save(); roundRect(g.x, g.y, g.w, g.h, 22); ctx.clip();
-    ctx.fillStyle = "#1a1726"; ctx.fillRect(g.x, g.y, g.w, g.bar);
-    ["#ff5f57","#febc2e","#28c840"].forEach((c,i)=>{ ctx.fillStyle=c; ctx.beginPath(); ctx.arc(g.x+36+i*34, g.y+g.bar/2, 10, 0, 7); ctx.fill(); });
-    ctx.font = `400 ${Math.round(FS*0.62)}px "JetBrains Mono", monospace`; ctx.fillStyle = "#8a84a3"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
-    ctx.fillText(`${L.file}`, g.x + g.w/2, g.y + g.bar/2);
-    ctx.fillStyle = "#15131f"; ctx.fillRect(g.x, g.y+g.bar, g.w, g.tab);
-    ctx.fillStyle = "#12101b"; ctx.fillRect(g.x, g.y+g.bar, 330, g.tab);
-    ctx.fillStyle = acc; ctx.fillRect(g.x, g.y+g.bar, 330, 4);
-    ctx.textAlign = "left"; ctx.fillStyle = "#e9e4f7"; ctx.font = `400 ${Math.round(FS*0.66)}px "JetBrains Mono", monospace`;
-    ctx.fillText((cur >= 0 && t < docEnd ? "● " : "") + L.file, g.x+26, g.y+g.bar+g.tab/2+2);
-  }
-
   // editor area
   const top = g.edY + (clean ? 0 : 18);
   const FONT = w => `${w} ${FS}px "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace`;
@@ -509,15 +489,60 @@ function draw(t, dt, eForced){
   scrollY += (target - scrollY) * (1 - Math.exp(-dt * (clean ? 9 : 7)));
   if (Math.abs(target - scrollY) > g.edH) scrollY = target;
 
+  // camera: zoom punch on each new line + bass pulse, small shake
+  if (clean){
+    // dynamic camera: slow sway + roll kick on every new line (alternating), zoom on line + kicks,
+    // shake, and a horizontal follow of the cursor
+    const dir = hits % 2 ? 1 : -1;
+    const rot = fx*(0.018*Math.sin(t*0.83) + 0.008*Math.sin(t*2.1 + 1) + dir*0.05*flash*flash + 0.012*kick*Math.sin(t*9.7));
+    const punch = 0.09*flash*flash;
+    const z = 1 + fx*(0.03 + 0.02*Math.sin(t*0.55) + 0.035*bass + 0.05*kick + punch);
+    const sh = fx*(bass*bass*8 + kick*12 + flash*flash*14);
+    const sx = sh*Math.sin(t*61.3), sy = sh*Math.cos(t*47.9);
+    const cxCur = g.tx + cursorCol*CW;
+    // keep the text block inside the frame whatever the zoom and roll
+    const right = g.tx + cols*CW, mL = 46, mR = 30;
+    const lo = mL - W/2 - (g.tx - W/2)*z, hi = W - mR - W/2 - (right - W/2)*z;
+    const want = Math.max(lo, Math.min(Math.max(hi, lo), (W/2 - cxCur)*0.12));
+    camX += (want - camX) * (1 - Math.exp(-dt * 3));
+    if (firstCam){ camX = want; firstCam = false; }
+    camX = Math.max(lo, camX);
+    ctx.setTransform(1,0,0,1,0,0);
+    ctx.translate(W/2 + sx + fx*camX, H/2 + sy);
+    ctx.rotate(rot); ctx.scale(z, z);
+    ctx.translate(-W/2, -H/2);
+  } else {
+    const punch = 0.01*flash;
+    const z = 1 + fx*(0.012*bass + punch);
+    ctx.setTransform(z,0,0,z,(1-z)*W/2,(1-z)*H/2);
+  }
+
+  if (!clean){
+    ctx.save();
+    ctx.shadowColor = hexA(acc, 0.35 + 0.4*bass*fx); ctx.shadowBlur = 50 + 60*bass*fx;
+    roundRect(g.x, g.y, g.w, g.h, 22); ctx.fillStyle = "#12101b"; ctx.fill();
+    ctx.restore();
+    ctx.save(); roundRect(g.x, g.y, g.w, g.h, 22); ctx.clip();
+    ctx.fillStyle = "#1a1726"; ctx.fillRect(g.x, g.y, g.w, g.bar);
+    ["#ff5f57","#febc2e","#28c840"].forEach((c,i)=>{ ctx.fillStyle=c; ctx.beginPath(); ctx.arc(g.x+36+i*34, g.y+g.bar/2, 10, 0, 7); ctx.fill(); });
+    ctx.font = `400 ${Math.round(FS*0.62)}px "JetBrains Mono", monospace`; ctx.fillStyle = "#8a84a3"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+    ctx.fillText(`${L.file}`, g.x + g.w/2, g.y + g.bar/2);
+    ctx.fillStyle = "#15131f"; ctx.fillRect(g.x, g.y+g.bar, g.w, g.tab);
+    ctx.fillStyle = "#12101b"; ctx.fillRect(g.x, g.y+g.bar, 330, g.tab);
+    ctx.fillStyle = acc; ctx.fillRect(g.x, g.y+g.bar, 330, 4);
+    ctx.textAlign = "left"; ctx.fillStyle = "#e9e4f7"; ctx.font = `400 ${Math.round(FS*0.66)}px "JetBrains Mono", monospace`;
+    ctx.fillText((cur >= 0 && t < docEnd ? "● " : "") + L.file, g.x+26, g.y+g.bar+g.tab/2+2);
+  }
+
   ctx.save();
-  ctx.beginPath(); ctx.rect(clean ? -W : g.x, g.edY, clean ? 3*W : g.w, g.edH); ctx.clip();
+  ctx.beginPath(); ctx.rect(clean ? -W : g.x, clean ? -H : g.edY, clean ? 3*W : g.w, clean ? 3*H : g.edH); ctx.clip();
   if (!clean){ ctx.fillStyle = "#100e18"; ctx.fillRect(g.x, g.edY, g.gut, g.edH); }
   const curLi = cur;
   // glitch: right after a new lyric line starts, the active line jitters sideways
   const glitch = clean && fx && since < 0.16 ? (Math.sin(t*173) * 22 * (1 - since/0.16)) : 0;
   visRows.forEach((v, k) => {
     const y = top + k*LH - scrollY;
-    if (y < g.edY - LH || y > g.edY + g.edH + LH) return;
+    if (y < g.edY - LH*3 || y > g.edY + g.edH + LH*3) return;
     const d = doc[v.r.li], base = y + LH*0.72, active = v.r.li === curLi;
     const fade = clean ? Math.max(0.16, 1 - Math.max(0, cursorRow - k) * 0.11) : 1;
     const gx = active ? glitch : 0;
@@ -556,6 +581,20 @@ function draw(t, dt, eForced){
       i = j;
     }
     ctx.globalAlpha = 1;
+    if (active && clean && fx && d.words && !d.code){
+      for (const w of d.words){
+        const age = t - w.t; if (age < 0 || age > 0.28) continue;
+        const a0 = Math.max(w.a, v.r.st), a1 = Math.min(end, w.b, v.r.en); if (a1 <= a0) continue;
+        const p = age / 0.28, sc = 1 + 0.55*(1-p)*(1-p);
+        const x = g.tx + (v.r.off + a0 - v.r.st) * CW + gx, wtxt = d.str.slice(a0, a1), cx = x + (a1-a0)*CW/2, cy = base - FS*0.35;
+        ctx.save();
+        ctx.translate(cx, cy); ctx.scale(sc, sc); ctx.translate(-cx, -cy);
+        ctx.font = FONT(700); ctx.globalAlpha = 0.55*(1-p);
+        ctx.shadowColor = acc; ctx.shadowBlur = 30; ctx.fillStyle = "#ffffff";
+        ctx.fillText(wtxt, x, base);
+        ctx.restore();
+      }
+    }
     if (k === cursorRow && cur >= 0){
       const blink = (offline || playing()) && reveal(doc[cur], t) < doc[cur].str.length ? 1 : (Math.floor((offline ? t*1000 : performance.now())/530) % 2 ? 1 : 0);
       if (blink){ ctx.save(); ctx.shadowColor = acc; ctx.shadowBlur = clean ? 16 : 0; ctx.fillStyle = acc; ctx.fillRect(g.tx + cursorCol*CW + gx, y + LH*0.12, Math.max(3, CW*0.12), LH*0.76); ctx.restore(); }
@@ -669,8 +708,11 @@ function drawIntro(t, dt, bass, fx, acc, L, introEnd){
   const g = fx ? Math.min(1, e1*0.9 + out + bass*0.15) : 0;
   const sh = fx ? (e1*18 + out*14 + bass*4) : 0;
   const sx = sh*Math.sin(t*71.3), sy = sh*Math.cos(t*53.9);
-  const z = 1 + fx*(0.06*e1*e1 + 0.05*out + 0.015*bass);
-  ctx.setTransform(z,0,0,z,(1-z)*W/2 + sx,(1-z)*H/2 + sy);
+  const z = 1 + fx*(0.03 + 0.08*e1*e1 + 0.07*out + 0.02*bass);
+  const rot = fx*(0.012*Math.sin(t*0.83) - 0.06*e1*e1 + 0.04*out*Math.sin(t*23));
+  ctx.setTransform(1,0,0,1,0,0);
+  ctx.fillStyle = "#040308"; ctx.fillRect(0,0,W,H);
+  ctx.translate(W/2 + sx, H/2 + sy); ctx.rotate(rot); ctx.scale(z, z); ctx.translate(-W/2, -H/2);
   ctx.drawImage(introCv, 0, 0);
   if (g > 0.02){
     const ab = 6 + 30*g;
