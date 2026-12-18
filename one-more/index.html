@@ -494,10 +494,10 @@ function draw(t, dt, eForced){
     // dynamic camera: slow sway + roll kick on every new line (alternating), zoom on line + kicks,
     // shake, and a horizontal follow of the cursor
     const dir = hits % 2 ? 1 : -1;
-    const rot = fx*(0.018*Math.sin(t*0.83) + 0.008*Math.sin(t*2.1 + 1) + dir*0.05*flash*flash + 0.012*kick*Math.sin(t*9.7));
+    const rot = fx*(0.018*Math.sin(t*0.83) + 0.008*Math.sin(t*2.1 + 1) + dir*0.05*flash*flash + 0.004*kick*Math.sin(t*9.7));
     const punch = 0.09*flash*flash;
     const z = 1 + fx*(0.03 + 0.02*Math.sin(t*0.55) + 0.035*bass + 0.05*kick + punch);
-    const sh = fx*(bass*bass*8 + kick*12 + flash*flash*14);
+    const sh = fx*(bass*bass*2.5 + kick*4 + flash*flash*5);
     const sx = sh*Math.sin(t*61.3), sy = sh*Math.cos(t*47.9);
     const cxCur = g.tx + cursorCol*CW;
     // keep the text block inside the frame whatever the zoom and roll
@@ -539,7 +539,7 @@ function draw(t, dt, eForced){
   if (!clean){ ctx.fillStyle = "#100e18"; ctx.fillRect(g.x, g.edY, g.gut, g.edH); }
   const curLi = cur;
   // glitch: right after a new lyric line starts, the active line jitters sideways
-  const glitch = clean && fx && since < 0.16 ? (Math.sin(t*173) * 22 * (1 - since/0.16)) : 0;
+  const glitch = clean && fx && since < 0.16 ? (Math.sin(t*173) * 10 * (1 - since/0.16)) : 0;
   visRows.forEach((v, k) => {
     const y = top + k*LH - scrollY;
     if (y < g.edY - LH*3 || y > g.edY + g.edH + LH*3) return;
