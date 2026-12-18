@@ -378,7 +378,7 @@ let W, H, FS, CW, LH, cols, layoutDirty = true, rows = [];
 const FMT = { v:[1080,1920], h:[1920,1080], s:[1080,1080] };
 function setFormat(){
   [W,H] = FMT[S.fmt]; cv.width = W; cv.height = H;
-  FS = S.clean ? (S.fmt === "h" ? 50 : 54) : (S.fmt === "h" ? 34 : 38);
+  FS = S.clean ? (S.fmt === "h" ? 50 : 48) : (S.fmt === "h" ? 34 : 38);
   firstFrame = true; firstCam = true;
   layoutDirty = true;
 }
@@ -394,7 +394,7 @@ function layout(){
   geo.gut = Math.round(CW*4.2);
   geo.tx = geo.x + geo.gut + CW*1.2;
   if (S.clean){
-    const cm = S.fmt === "h" ? 200 : 100;
+    const cm = S.fmt === "h" ? 200 : 130;
     Object.assign(geo, { x: cm, y: 0, w: W - 2*cm, h: H, bar: 0, tab: 0, status: 0, termH: 0, edY: 0, edH: H, gut: 0, tx: cm });
   }
   cols = Math.max(12, Math.floor((geo.x + geo.w - geo.tx - CW) / CW));
@@ -405,9 +405,15 @@ function layout(){
     do {
       const room = first ? cols : cols - cont;
       let en = Math.min(s.length, st + room);
-      if (en < s.length){ const sp = s.lastIndexOf(" ", en); if (sp > st + room*0.4) en = sp + 1; }
+      if (en < s.length){
+        // break only after a space or an opening bracket, never inside a word
+        let bp = -1;
+        for (let k = en; k > st + 1; k--){ const ch = s[k-1]; if (ch === " " || ch === "(") { bp = k; break; } }
+        if (bp > 0) en = bp;
+      }
       rows.push({ li, st, en, off: first ? 0 : cont, first });
       st = en; first = false;
+      while (st < s.length && s[st] === " " && !first) st++;   // no leading spaces on continuation rows
     } while (st < s.length);
   });
   layoutDirty = false;
@@ -534,7 +540,7 @@ function draw(t, dt, eForced){
     const sx = sh*Math.sin(t*61.3), sy = sh*Math.cos(t*47.9);
     const cxCur = g.tx + cursorCol*CW;
     // keep the text block inside the frame whatever the zoom and roll
-    const right = g.tx + cols*CW, mL = 46, mR = 30;
+    const right = g.tx + cols*CW, mL = 100, mR = 70;
     const lo = mL - W/2 - (g.tx - W/2)*z, hi = W - mR - W/2 - (right - W/2)*z;
     const want = Math.max(lo, Math.min(Math.max(hi, lo), (W/2 - cxCur)*0.12));
     camX += (want - camX) * (1 - Math.exp(-dt * 3));
