@@ -126,6 +126,7 @@ function save(){ localStorage.setItem("oneMoreEdit", JSON.stringify(S)); }
 /* ---------- languages ---------- */
 const LANGS = {
   js: {
+    dropLine: 'await drop("{BAR}");',
     file: "one_more.js", name: "JavaScript", cmd: "$ node one_more.js", ind: 2, cmt: "//",
     err: ["/home/you/one_more.js:3", "    you.need(them);", "        ^", "", "TypeError: you.need(them) is not a function", "    at oneMore (one_more.js:3:9)", "", "Node.js v22.12.0"],
     kw: "const let var if else return await async function while for of import from new null true false this".split(" "),
@@ -134,6 +135,7 @@ const LANGS = {
     tpl: ['console.log("{L}");','// {L}','await heart.beat("{L}");','let reason = null; // {L}','you.say("{L}");','if (!reason) whisper("{L}");','const feeling = "{L}";'],
   },
   py: {
+    dropLine: 'drop("{BAR}")',
     file: "one_more.py", name: "Python", cmd: "$ python3 one_more.py", ind: 4, cmt: "#",
     err: ["Traceback (most recent call last):", '  File "one_more.py", line 3, in one_more', "    you.need(them)", "    ^^^^^^^^^^^^^^", "TypeError: you.need(them) is not a function"],
     kw: "def if else elif return not None True False import from while for in and or async await".split(" "),
@@ -142,6 +144,7 @@ const LANGS = {
     tpl: ['print("{L}")','# {L}','heart.beat("{L}")','reason = None  # {L}','you.say("{L}")','if not reason: whisper("{L}")','feeling = "{L}"'],
   },
   cpp: {
+    dropLine: 'drop("{BAR}");',
     file: "one_more.cpp", name: "C++", cmd: "$ g++ one_more.cpp && ./a.out", ind: 4, cmt: "//",
     err: ["one_more.cpp:3:9: error:", "    you.need(them);", "        ^~~~", "TypeError: you.need(them) is not a function", "1 error generated."],
     kw: "int auto return if else while for const nullptr true false void std include".split(" "),
@@ -158,6 +161,12 @@ function parseLRC(txt){
     const m = raw.match(/^\s*\[(\d+):(\d+(?:\.\d+)?)\]\s*(.*)$/);
     if (m){
       const t = +m[1]*60 + +m[2]; let body = m[3].trim(), code = false;
+      if (/^\{drop\}/.test(body)){
+        const ts = [...body.matchAll(/<(\d+):(\d+(?:\.\d+)?)>/g)].map(m => +m[1]*60 + +m[2]);
+        const hit = ts[1] ?? ts[0] ?? t + 4, cut = ts[1] != null ? ts[0] : hit - 0.15;
+        out.drop = { t, cut, hit };
+        continue;
+      }
       if (/^\{intro\}/.test(body)){
         const em = body.match(/<(\d+):(\d+(?:\.\d+)?)>/);
         out.intro = { t, err: em ? +em[1]*60 + +em[2] : t + 1.2 };
@@ -210,6 +219,7 @@ function toLRC(lines){
   });
   const end = lines.endMark;
   const all = (lines.headStart != null ? [`[${fmtT(lines.headStart)}]`] : []).concat(body);
+  if (lines.drop){ const D = lines.drop, k = lines.findIndex(l => l.t >= D.t); all.splice(k < 0 ? all.length : k + (lines.headStart != null ? 1 : 0), 0, `[${fmtT(D.t)}] {drop} <${fmtT(D.cut)}> <${fmtT(D.hit)}>`); }
   if (lines.intro) all.unshift(`[${fmtT(lines.intro.t)}] {intro} <${fmtT(lines.intro.err)}>`);
   if (end != null){ let k = lines.findIndex(l => l.t >= end); if (k < 0) k = lines.length; all.splice(k + (lines.headStart != null ? 1 : 0) + (lines.intro ? 1 : 0), 0, `[${fmtT(end)}]`); }
   return all.join("\n");
@@ -223,18 +233,30 @@ function build(){
   const parsed = parseLRC(S.lrc);
   lyrics = parsed.filter(l => !l.code); lyrics.endMark = parsed.endMark; lyrics.headStart = parsed.headStart;
   intro = parsed.intro || null;
+  drop = parsed.drop || null;
   const codeLines = parsed.filter(l => l.code);
   flashTimes = parsed.map(l => l.t);
+  if (parsed.drop) flashTimes.push(parsed.drop.t);
   const L = LANGS[S.lang], ind = " ".repeat(L.ind);
   const r = rng(S.seed*7919 + 3);
   const order = L.tpl.map((_,i)=>i); for (let i=order.length-1;i>0;i--){ const j = Math.floor(r()*(i+1)); [order[i],order[j]] = [order[j],order[i]]; }
   doc = []; term = [];
-  const t0 = lyrics.length ? lyrics[0].t : 2;
+  const t0 = Math.min(lyrics.length ? lyrics[0].t : 2, drop ? drop.t : Infinity);
   const headDur = lyrics.headStart != null && lyrics.headStart < t0 - 0.3 ? t0 - 0.15 - lyrics.headStart : Math.min(Math.max(t0 - 0.2, 0.01), 2.4);
   let hs = t0 - headDur - 0.1, hChars = L.head.reduce((a,h)=>a+h[1].length+1,0), acc = 0;
   for (const [lvl, s] of L.head){
     const a = hs + headDur*acc/hChars; acc += s.length + 1;
     doc.push({ str: ind.repeat(lvl)+s, pre: ind.length*lvl, lyr: [0,0], t: a, dur: Math.max(headDur*(s.length+1)/hChars, 0.01) });
+  }
+  if (drop){
+    const D = drop, tpl = ind + L.dropLine, typeDur = 0.45;
+    const mk = tt => {
+      const p = Math.max(0, Math.min(1, (tt - D.t - typeDur) / Math.max(D.cut - D.t - typeDur - 0.15, 0.1)));
+      const n = Math.round(p*8);
+      return tpl.replace("{BAR}", "█".repeat(n) + "░".repeat(8-n));
+    };
+    const str = mk(D.t), ba = str.indexOf('"') + 1;
+    doc.push({ str, pre: ind.length, lyr: [0,0], t: D.t, dur: typeDur, dyn: mk, bar: [ba, ba + 8] });
   }
   lyrics.forEach((ly, i) => {
     const next = lyrics[i+1] ? lyrics[i+1].t : ly.t + 3.2;
@@ -261,7 +283,8 @@ function build(){
     } else text = esc(ly.text);
     const str = ind + tpl.slice(0,k) + text + tpl.slice(k+3);
     const b = a + text.length;
-    const preDur = words ? Math.min(0.3, Math.max(0.12, (words[0].t - (i ? lyrics[i-1].t : ly.t - 1)) * 0.3)) : 0;
+    const onDrop = drop && Math.abs(ly.t - drop.hit) < 0.25;   // the line that lands on the drop appears at once
+    const preDur = onDrop ? 0.01 : words ? Math.min(0.3, Math.max(0.12, (words[0].t - (i ? lyrics[i-1].t : ly.t - 1)) * 0.3)) : 0;
     const dur = words ? (words[words.length-1].t + words[words.length-1].d + 0.15) - (ly.t - preDur) : Math.min(Math.max(gap*0.82, 0.3), 6);
     doc.push({ str, pre: ind.length, lyr: [a,b], t: ly.t - preDur, dur, lyric: i, gap, words, preDur });
     term.push({ text: ly.text, t: ly.t - preDur + dur });
@@ -285,12 +308,12 @@ function build(){
     ft = Math.max(ft, c.t + dur);
   });
   docEnd = ft;
-  for (const d of doc) d.col = colorize(d.str, d.code ? [0,0] : d.lyr, L);
+  for (const d of doc) d.col = colorize(d.str, d.code ? [0,0] : d.bar || d.lyr, L);
   layoutDirty = true;
   if (!$("recFrom").value || $("recFrom").dataset.auto === "1") autoRange();
   updateSeekMax();
 }
-let docEnd = 10, flashTimes = [], intro = null;
+let docEnd = 10, flashTimes = [], intro = null, drop = null;
 
 /* revealed chars of a line at time now; code part fast, lyric spread, tail quick */
 function reveal(d, now){
@@ -451,13 +474,21 @@ function draw(t, dt, eForced){
   const since = t - lastHit;
   let hits = 0; for (const ft of flashTimes) if (ft <= t) hits++;
   const flash = Math.exp(-since * 3.5);
+  let buildP = 0, cutOn = false, dropAge = 99;
+  if (drop){
+    if (t >= drop.t && t < drop.cut) buildP = (t - drop.t) / (drop.cut - drop.t);
+    if (t >= drop.cut && t < drop.hit) cutOn = true;
+    if (t >= drop.hit) dropAge = t - drop.hit;
+  }
+  const dropK = Math.exp(-dropAge * 4.5), b2 = buildP*buildP;
+  for (const d of doc) if (d.dyn && t >= d.t){ const ns = d.dyn(t); if (ns !== d.str){ d.str = ns; d.col = colorize(ns, d.bar, L); } }
 
   // background
   ctx.setTransform(1,0,0,1,0,0);
   if (clean){
     ctx.fillStyle = "#040308"; ctx.fillRect(0,0,W,H);
     const bg = ctx.createRadialGradient(W/2, H/2, 0, W/2, H/2, Math.max(W,H)*0.6);
-    bg.addColorStop(0, hexA(acc, fx*(0.05 + 0.13*bass + 0.08*flash)));
+    bg.addColorStop(0, hexA(acc, fx*(0.05 + 0.13*bass + 0.08*flash + 0.25*b2 + 0.4*dropK)));
     bg.addColorStop(1, hexA(acc, 0));
     ctx.fillStyle = bg; ctx.fillRect(0,0,W,H);
   } else {
@@ -494,10 +525,12 @@ function draw(t, dt, eForced){
     // dynamic camera: slow sway + roll kick on every new line (alternating), zoom on line + kicks,
     // shake, and a horizontal follow of the cursor
     const dir = hits % 2 ? 1 : -1;
-    const rot = fx*(0.018*Math.sin(t*0.83) + 0.008*Math.sin(t*2.1 + 1) + dir*0.05*flash*flash + 0.004*kick*Math.sin(t*9.7));
+    const rot = fx*(0.018*Math.sin(t*0.83) + 0.008*Math.sin(t*2.1 + 1) + dir*0.05*flash*flash + 0.004*kick*Math.sin(t*9.7)
+      + 0.03*b2*Math.sin(t*0.9) - 0.09*dropK*dropK);
     const punch = 0.09*flash*flash;
-    const z = 1 + fx*(0.03 + 0.02*Math.sin(t*0.55) + 0.035*bass + 0.05*kick + punch);
-    const sh = fx*(bass*bass*2.5 + kick*4 + flash*flash*5);
+    // build-up slowly pushes in; the drop slams from wide to normal
+    const z = 1 + fx*(0.03 + 0.02*Math.sin(t*0.55) + 0.035*bass + 0.05*kick + punch + 0.18*b2 + 0.3*dropK*dropK);
+    const sh = fx*(bass*bass*2.5 + kick*4 + flash*flash*5 + 7*b2*buildP + 26*dropK*dropK);
     const sx = sh*Math.sin(t*61.3), sy = sh*Math.cos(t*47.9);
     const cxCur = g.tx + cursorCol*CW;
     // keep the text block inside the frame whatever the zoom and roll
@@ -565,7 +598,7 @@ function draw(t, dt, eForced){
         ctx.font = FONT(700);
         if (active && clean && fx){
           // chromatic split
-          const ab = 3 + 14*flash + 8*bass;
+          const ab = 3 + 14*flash + 8*bass + 16*b2 + 30*dropK;
           ctx.globalCompositeOperation = "lighter";
           ctx.globalAlpha = 0.7;
           ctx.fillStyle = "#ff0040"; ctx.fillText(txt, x - ab, base);
@@ -647,6 +680,8 @@ function draw(t, dt, eForced){
   }
   ctx.setTransform(1,0,0,1,0,0);
 
+  if (cutOn){ ctx.fillStyle = "#000"; ctx.fillRect(0,0,W,H); }
+  if (fx && dropK > 0.01){ ctx.fillStyle = `rgba(255,255,255,${0.85*dropK*dropK*dropK})`; ctx.fillRect(0,0,W,H); }
   if (clean && fx){
     // white flash on a new line, scanlines, vignette
     if (flash > 0.01){ ctx.fillStyle = `rgba(255,255,255,${0.10*flash*flash})`; ctx.fillRect(0,0,W,H); }
@@ -782,6 +817,7 @@ function shift(dv){
   all.forEach(l => { l.t = Math.max(0, l.t + dv); if (l.words) l.words.forEach(w => { w.t = Math.max(0, w.t + dv); if (w.e) w.e += dv; }); });
   if (all.endMark != null) all.endMark += dv; if (all.headStart != null) all.headStart += dv;
   if (all.intro){ all.intro.t += dv; all.intro.err += dv; }
+  if (all.drop){ all.drop.t += dv; all.drop.cut += dv; all.drop.hit += dv; }
   S.lrc = toLRC(all); $("lrc").value = S.lrc; save(); build(); }
 $("shiftM").onclick = () => shift(-0.1);
 $("shiftP").onclick = () => shift(0.1);
